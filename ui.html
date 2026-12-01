@@ -686,6 +686,11 @@ $('#sSave').onclick = async () => {
   } catch(e){ toast(e.message); }
 };
 
+// desktop app: keep the window told about unsaved changes, and let it ask before closing
+let sentDirty = null;
+setInterval(() => { if(window.pywebview?.api?.set_dirty && dirty !== sentDirty){ sentDirty = dirty; window.pywebview.api.set_dirty(dirty); } }, 300);
+function askClose(){ if(confirm('You have unsaved changes. Close cliplock anyway?')) window.pywebview.api.force_close(); }
+
 refresh();
 </script>
 </body>

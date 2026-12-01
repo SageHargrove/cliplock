@@ -118,16 +118,32 @@ def main():
         time.sleep(0.1)
 
     import webview
-    win = webview.create_window(f"cliplock v{updater.local_version()}", f"http://127.0.0.1:{PORT}/",
+
+    class Api:
+        """Called from the page. The page reports unsaved changes as they happen, so closing never has to ask it."""
+        def __init__(self):
+            self._dirty = False
+            self._force = False
+            self._win = None
+
+        def set_dirty(self, value):
+            self._dirty = bool(value)
+
+        def force_close(self):
+            self._force = True
+            threading.Thread(target=self._win.destroy, daemon=True).start()
+
+    api = Api()
+    win = webview.create_window(f"cliplock v{updater.local_version()}", f"http://127.0.0.1:{PORT}/", js_api=api,
                                 width=1520, height=960, min_size=(1000, 680), background_color="#0e0f11")
+    api._win = win
 
     def on_closing():
-        try:
-            if win.evaluate_js("typeof dirty !== 'undefined' && dirty"):
-                return win.create_confirmation_dialog("cliplock", "You have unsaved changes. Close anyway?")
-        except Exception:
-            pass
-        return True
+        # runs on the window's own thread: never call back into the page from here or it locks up
+        if api._force or not api._dirty:
+            return True
+        threading.Thread(target=lambda: win.evaluate_js("askClose()"), daemon=True).start()
+        return False
 
     win.events.closing += on_closing
     webview.start()
