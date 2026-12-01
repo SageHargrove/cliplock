@@ -95,7 +95,7 @@ def main():
     splash = Splash()
     lv, rv = updater.check(log)
     log(f"starting cliplock v{lv} (latest {rv})")
-    if rv and rv > lv:
+    if updater.is_newer(rv, lv):
         splash.show(f"Updating to v{rv}...")
         try:
             updater.apply_update(log)

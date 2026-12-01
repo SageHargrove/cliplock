@@ -22,17 +22,29 @@ def _get(url, timeout=6, accept=None):
         return r.read()
 
 
+def parse(v):
+    """'1.2.3' -> (1, 2, 3); anything unreadable sorts lowest."""
+    try:
+        return tuple(int(x) for x in str(v).strip().lstrip("v").split("."))
+    except Exception:
+        return (0,)
+
+
 def local_version():
     try:
-        return int((BASE / "VERSION").read_text().strip())
+        return (BASE / "VERSION").read_text().strip()
     except Exception:
-        return 0
+        return "0"
 
 
 def remote_version():
     raw = _get(f"https://api.github.com/repos/{REPO}/contents/VERSION?ref={BRANCH}", timeout=4,
                accept="application/vnd.github.raw")
-    return int(raw.decode().strip())
+    return raw.decode().strip()
+
+
+def is_newer(remote, local):
+    return remote is not None and parse(remote) > parse(local)
 
 
 def console_python():
@@ -82,5 +94,5 @@ def check(log=print):
 if __name__ == "__main__":
     lv, rv = check()
     print(json.dumps({"local": lv, "remote": rv}))
-    if rv and rv > lv:
+    if is_newer(rv, lv):
         apply_update()
