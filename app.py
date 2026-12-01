@@ -1,0 +1,288 @@
+"""cliplock: local app for turning clips into captioned shorts.  Run: python app.py  (or double-click cliplock.bat)"""
+import json
+import os
+import queue
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import webbrowser
+from pathlib import Path
+
+from flask import Flask, abort, jsonify, request, send_file
+from werkzeug.utils import secure_filename
+
+import shorts
+
+app = Flask(__name__)
+UI = Path(__file__).with_name("ui.html")
+VERSION = "v" + ((Path(__file__).with_name("VERSION").read_text().strip()) if Path(__file__).with_name("VERSION").exists() else "?")
+
+jobs = []                 # newest last: {id, kind, name, status, msg, t}
+job_q = queue.Queue()
+_lock = threading.Lock()
+
+
+def cfg():
+    return shorts.load_cfg()
+
+
+def add_job(kind, name, fn):
+    with _lock:
+        j = {"id": len(jobs) + 1, "kind": kind, "name": name, "status": "queued", "msg": "", "t": time.time()}
+        jobs.append(j)
+    job_q.put((j, fn))
+    return j
+
+
+def worker():
+    while True:
+        j, fn = job_q.get()
+        j["status"] = "running"
+        try:
+            fn(j)
+            j["status"] = "done"
+        except subprocess.CalledProcessError as e:
+            j["status"], j["msg"] = "error", f"ffmpeg failed: {e}"
+        except Exception as e:  # surface every failure in the UI instead of killing the worker
+            j["status"], j["msg"] = "error", str(e)
+
+
+def wd(name):
+    p = Path(cfg()["work_dir"]) / name
+    if not (p / "clip.json").exists():
+        abort(404)
+    return p
+
+
+def clip_info(c, name):
+    p = Path(c["work_dir"]) / name
+    meta = shorts.load_meta(p)
+    out = shorts.output_path(c, name)
+    rendered = out.exists() and meta.get("rendered") == shorts.stamp(p, c)
+    return {"name": name, "source": meta["source"], "title": meta.get("title", ""), "layout": meta.get("layout"),
+            "normalize": bool(meta.get("normalize")), "has_output": out.exists(),
+            "up_to_date": rendered, "output": str(out), "mtime": (p / "clip.json").stat().st_mtime}
+
+
+def busy_names():
+    return {j["name"] for j in jobs if j["status"] in ("queued", "running")}
+
+
+# ---------- pages & state ----------
+
+@app.get("/")
+def index():
+    r = send_file(UI, max_age=0)
+    r.headers["Cache-Control"] = "no-store"
+    return r
+
+
+@app.post("/api/shutdown")
+def shutdown():
+    # lets a freshly launched cliplock.bat replace an older copy that's still running
+    threading.Timer(0.3, lambda: os._exit(0)).start()
+    return jsonify({"ok": True})
+
+
+@app.get("/api/state")
+def state():
+    c = cfg()
+    names = [p.name for p in Path(c["work_dir"]).iterdir() if (p / "clip.json").exists()]
+    clips = sorted((clip_info(c, n) for n in names), key=lambda x: x["mtime"], reverse=True)
+    pending = 0
+    if c["inbox"] and Path(c["inbox"]).exists():
+        done = set(names)
+        pending = sum(1 for f in shorts.find_clips(c, [c["inbox"]]) if shorts.slug(f) not in done)
+    return jsonify({"config": c, "clips": clips, "jobs": jobs[-12:], "busy": sorted(busy_names()),
+                    "inbox_pending": pending, "base": str(shorts.BASE), "version": VERSION})
+
+
+# ---------- adding clips ----------
+
+def queue_prep(c, path, redo=False):
+    name = shorts.slug(path)
+    return add_job("transcribe", name, lambda j: shorts.prep_one(c, path, redo, log=lambda m: j.update(msg=m)))
+
+
+@app.post("/api/scan")
+def scan():
+    c = cfg()
+    if not c["inbox"]:
+        return jsonify({"error": "Set your Statlocker clip folder in Settings first."}), 400
+    have = {p.name for p in Path(c["work_dir"]).iterdir()}
+    new = [f for f in shorts.find_clips(c, [c["inbox"]]) if shorts.slug(f) not in have]
+    for f in new:
+        queue_prep(c, f)
+    return jsonify({"queued": len(new)})
+
+
+@app.post("/api/import")
+def import_path():
+    c = cfg()
+    raw = (request.get_json(force=True).get("path") or "").strip().strip('"')
+    files = shorts.find_clips(c, [raw]) if raw else []
+    if not files:
+        return jsonify({"error": f"No video found at {raw}"}), 400
+    for f in files:
+        queue_prep(c, f)
+    return jsonify({"queued": len(files)})
+
+
+@app.post("/api/upload")
+def upload():
+    c = cfg()
+    n = 0
+    for f in request.files.getlist("files"):
+        name = secure_filename(f.filename or "")
+        if Path(name).suffix.lower() not in shorts.VIDEO_EXT:
+            continue
+        dst = Path(c["upload_dir"]) / name
+        f.save(dst)
+        queue_prep(c, dst)
+        n += 1
+    return jsonify({"queued": n})
+
+
+# ---------- one clip ----------
+
+@app.get("/api/clip/<name>")
+def get_clip(name):
+    p = wd(name)
+    c = cfg()
+    info = clip_info(c, name)
+    meta = shorts.load_meta(p)
+    try:
+        w, h, dur, has_audio = shorts.probe(c, meta["source"])
+    except Exception:
+        return jsonify({**info, "error": "source video missing or unreadable"}), 200
+    info.update(captions=shorts.read_captions(p), segments=shorts.segments_of(meta, dur), duration=dur,
+                width=w, height=h, has_audio=has_audio, stack=shorts.stack_geometry(c, w, h))
+    return jsonify(info)
+
+
+@app.post("/api/clip/<name>")
+def save_clip(name):
+    p = wd(name)
+    b = request.get_json(force=True)
+    meta = shorts.load_meta(p)
+    for k in ("title", "layout"):
+        if k in b:
+            meta[k] = b[k]
+    if "normalize" in b:
+        meta["normalize"] = bool(b["normalize"])
+    if "segments" in b:
+        segs = sorted(({"s": round(float(g["s"]), 3), "e": round(float(g["e"]), 3), "keep": bool(g.get("keep", True)),
+                        "vol": round(max(0.0, min(4.0, float(g.get("vol", 1)))), 2)} for g in b["segments"]),
+                      key=lambda g: g["s"])
+        meta["segments"] = [g for g in segs if g["e"] - g["s"] > 0.01]
+        meta.pop("start", None)
+        meta.pop("end", None)
+    shorts.save_meta(p, meta)
+    if "captions" in b:
+        shorts.write_captions(p, b["captions"])
+    return jsonify(clip_info(cfg(), name))
+
+
+@app.post("/api/clip/<name>/render")
+def render_clip(name):
+    wd(name)
+    add_job("render", name, lambda j: shorts.render(cfg(), name, log=lambda m: j.update(msg=m)))
+    return jsonify({"ok": True})
+
+
+@app.post("/api/clip/<name>/retranscribe")
+def retranscribe(name):
+    p = wd(name)
+    src = shorts.load_meta(p)["source"]
+    queue_prep(cfg(), Path(src), redo=True)
+    return jsonify({"ok": True})
+
+
+@app.delete("/api/clip/<name>")
+def remove_clip(name):
+    p = wd(name)
+    if name in busy_names():
+        return jsonify({"error": "busy"}), 409
+    shutil.rmtree(p)   # only the clip's work folder; the source video and any rendered short are kept
+    return jsonify({"ok": True})
+
+
+@app.get("/media/source/<name>")
+def media_source(name):
+    return send_file(shorts.load_meta(wd(name))["source"], conditional=True, max_age=0)
+
+
+@app.get("/media/output/<name>")
+def media_output(name):
+    out = shorts.output_path(cfg(), name)
+    if not out.exists():
+        abort(404)
+    return send_file(out, mimetype="video/mp4", conditional=True, max_age=0)
+
+
+# ---------- settings ----------
+
+@app.post("/api/config")
+def set_config():
+    b = request.get_json(force=True)
+    allowed = {"inbox", "layout", "whisper_model", "max_words", "caption_upper", "caption_font", "caption_size",
+               "speaker_colors", "caption_highlight", "caption_outline", "caption_outline_w", "caption_y",
+               "title_font", "title_size", "title_color", "title_outline", "stack_bg", "items_rect", "items_fit"}
+    shorts.save_cfg({k: v for k, v in b.items() if k in allowed})
+    return jsonify(cfg())
+
+
+@app.get("/api/frame/<name>")
+def frame(name):
+    c = cfg()
+    if "rect" in request.args:
+        c["items_rect"] = json.loads(request.args["rect"])
+    meta = shorts.load_meta(wd(name))
+    out = Path(c["work_dir"]) / name / "grid.png"
+    shorts.grid_frame(c, meta["source"], out, float(request.args.get("t", 3)))
+    return send_file(out, mimetype="image/png", max_age=0)
+
+
+@app.post("/api/open")
+def open_folder():
+    what = request.get_json(force=True).get("what", "output")
+    c = cfg()
+    folder = {"output": c["output_dir"], "work": c["work_dir"], "inbox": c["inbox"] or c["upload_dir"]}[what]
+    if sys.platform.startswith("win"):
+        os.startfile(folder)  # noqa
+    else:
+        subprocess.Popen(["xdg-open" if sys.platform.startswith("linux") else "open", folder])
+    return jsonify({"ok": True})
+
+
+def stop_old_instance(port):
+    import socket
+    import urllib.request
+    with socket.socket() as s:
+        if s.connect_ex(("127.0.0.1", port)) != 0:
+            return
+    print("Closing the cliplock that was already running...")
+    try:
+        urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/api/shutdown", data=b"{}",
+                                                      headers={"Content-Type": "application/json"}), timeout=3)
+    except Exception:
+        pass
+    for _ in range(30):
+        time.sleep(0.2)
+        with socket.socket() as s:
+            if s.connect_ex(("127.0.0.1", port)) != 0:
+                return
+    sys.exit(f"Port {port} is still in use. Close the other cliplock window and try again.")
+
+
+if __name__ == "__main__":
+    port = int(os.environ.get("CLIPLOCK_PORT", 8770))
+    stop_old_instance(port)
+    threading.Thread(target=worker, daemon=True).start()
+    url = f"http://127.0.0.1:{port}/"
+    print(f"cliplock running at {url}  (close this window to stop)")
+    if "--no-browser" not in sys.argv:
+        threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+    app.run(host="127.0.0.1", port=port, debug=False, threaded=True)

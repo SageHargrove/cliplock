@@ -1,0 +1,478 @@
+"""cliplock core: turn clips into captioned 1080x1920 shorts.
+
+Usually driven by the app (python app.py / cliplock.bat). CLI still works:
+  python shorts.py prep [files/folders]   transcribe new clips
+  python shorts.py render [name]          render prepped clips that changed
+  python shorts.py frame <clip.mp4>       save a still with a grid + the items box
+"""
+import argparse
+import glob
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+DEFAULTS = {
+    "inbox": "",
+    "work_dir": "shorts_work",
+    "output_dir": "shorts_out",
+    "upload_dir": "clips",
+    "ffmpeg": "ffmpeg",
+    "ffprobe": "ffprobe",
+    "layout": "crop",                 # crop (full screen) | stack (title + gameplay + items)
+    "whisper_model": "small.en",
+    "whisper_device": "auto",
+    "max_words": 3,
+    # captions
+    "caption_upper": True,
+    "caption_font": "Arial Black",
+    "caption_size": 84,
+    "speaker_colors": ["FFFFFF", "5CE1E6", "FF8FB1", "B9F27C"],   # speaker 1, 2, 3, 4
+    "caption_highlight": "FFE600",
+    "caption_outline": "000000",
+    "caption_outline_w": 7,
+    "caption_y": {"stack": 0.64, "crop": 0.72},
+    # title
+    "title_font": "Impact",
+    "title_size": 150,
+    "title_color": "D7261E",
+    "title_outline": "FFFFFF",
+    "title_y": 70,
+    # stack layout
+    "stack_bg": "black",              # black | blur
+    "game_panel_y": 400,
+    "game_panel_h": 1150,
+    "items_rect": [0.005, 0.86, 0.27, 0.135],
+    "items_max_w": 1000,
+    "items_max_h": 330,
+    "items_gap": 20,
+    "items_fit": "stretch",           # stretch (fill the bottom) | fit (keep icon shape)
+}
+
+VIDEO_EXT = {".mp4", ".mkv", ".mov", ".webm"}
+BASE = Path(__file__).resolve().parent
+_MODEL = {}
+
+
+# ---------- config ----------
+
+def cfg_path(path=None):
+    p = Path(path or "shorts_config.json")
+    return p if p.is_absolute() else BASE / p
+
+
+def load_cfg(path=None):
+    cfg = json.loads(json.dumps(DEFAULTS))
+    p = cfg_path(path)
+    if p.exists():
+        cfg.update(json.loads(p.read_text(encoding="utf-8")))
+    for k in ("work_dir", "output_dir", "upload_dir"):
+        d = Path(cfg[k])
+        cfg[k] = str(d if d.is_absolute() else BASE / d)
+        Path(cfg[k]).mkdir(parents=True, exist_ok=True)
+    return cfg
+
+
+def save_cfg(updates, path=None):
+    p = cfg_path(path)
+    cur = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    cur.update(updates)
+    p.write_text(json.dumps(cur, indent=2), encoding="utf-8")
+
+
+def probe(cfg, path):
+    r = subprocess.run([cfg["ffprobe"], "-v", "error", "-show_entries", "stream=codec_type,width,height:format=duration",
+                        "-of", "json", str(path)], capture_output=True, text=True, check=True)
+    d = json.loads(r.stdout)
+    v = next(s for s in d["streams"] if s.get("codec_type") == "video")
+    has_audio = any(s.get("codec_type") == "audio" for s in d["streams"])
+    return int(v["width"]), int(v["height"]), float(d["format"]["duration"]), has_audio
+
+
+def slug(p):
+    return re.sub(r"[^A-Za-z0-9_-]+", "_", Path(p).stem)[:60]
+
+
+# ---------- clip data ----------
+
+def load_meta(wd):
+    return json.loads((Path(wd) / "clip.json").read_text(encoding="utf-8"))
+
+
+def save_meta(wd, meta):
+    (Path(wd) / "clip.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
+
+
+def segments_of(meta, duration):
+    """Contiguous list covering the whole source: [{s, e, keep, vol}]. Older clips used start/end."""
+    segs = meta.get("segments")
+    if segs:
+        return segs
+    s = float(meta.get("start") or 0)
+    e = float(meta.get("end") or duration)
+    out = []
+    if s > 0.05:
+        out.append({"s": 0.0, "e": s, "keep": False, "vol": 1.0})
+    out.append({"s": s, "e": e, "keep": True, "vol": 1.0})
+    if e < duration - 0.05:
+        out.append({"s": e, "e": duration, "keep": False, "vol": 1.0})
+    return out
+
+
+def kept(segs):
+    return [g for g in segs if g.get("keep", True) and g["e"] - g["s"] > 0.05]
+
+
+def map_time(t, ks):
+    """Source time -> output time, or None if t falls in a removed part."""
+    off = 0.0
+    for g in ks:
+        if g["s"] <= t <= g["e"]:
+            return off + t - g["s"]
+        off += g["e"] - g["s"]
+    return None
+
+
+def remap_captions(caps, ks):
+    out = []
+    for c in caps:
+        pieces = [(max(c["s"], g["s"]), min(c["e"], g["e"])) for g in ks if c["e"] > g["s"] and c["s"] < g["e"]]
+        if not pieces:
+            continue
+        a, b = map_time(pieces[0][0], ks), map_time(pieces[-1][1], ks)
+        if a is not None and b is not None and b > a:
+            out.append({**c, "s": a, "e": b})
+    return out
+
+
+# ---------- captions ----------
+
+def ts_srt(t):
+    h, rem = divmod(int(round(max(0.0, t) * 1000)), 3600000)
+    m, rem = divmod(rem, 60000)
+    s, ms = divmod(rem, 1000)
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+
+def parse_ts(s):
+    h, m, rest = s.strip().replace(".", ",").split(":")
+    sec, ms = rest.split(",")
+    return int(h) * 3600 + int(m) * 60 + int(sec) + int(ms) / 1000
+
+
+def read_srt(path):
+    out = []
+    for block in re.split(r"\n\s*\n", Path(path).read_text(encoding="utf-8-sig").strip()):
+        lines = [l for l in block.splitlines() if l.strip()]
+        tl = next((i for i, l in enumerate(lines) if "-->" in l), None)
+        if tl is None:
+            continue
+        a, b = lines[tl].split("-->")
+        text = " ".join(lines[tl + 1:]).strip()
+        if text:
+            out.append({"s": parse_ts(a), "e": parse_ts(b), "t": text, "spk": 0, "on": True})
+    return out
+
+
+def read_captions(wd):
+    wd = Path(wd)
+    if (wd / "captions.json").exists():
+        return json.loads((wd / "captions.json").read_text(encoding="utf-8"))
+    if (wd / "captions.srt").exists():
+        return read_srt(wd / "captions.srt")
+    return []
+
+
+def write_captions(wd, caps):
+    caps = sorted(({"s": round(float(c["s"]), 2), "e": round(float(c["e"]), 2), "t": str(c["t"]).strip(),
+                    "spk": int(c.get("spk", 0)), "on": bool(c.get("on", True))} for c in caps), key=lambda c: c["s"])
+    caps = [c for c in caps if c["t"] and c["e"] > c["s"]]
+    Path(wd, "captions.json").write_text(json.dumps(caps, indent=0), encoding="utf-8")
+    srt = "\n".join(f"{i}\n{ts_srt(c['s'])} --> {ts_srt(c['e'])}\n{c['t']}\n"
+                     for i, c in enumerate((c for c in caps if c["on"]), 1))
+    Path(wd, "captions.srt").write_text(srt, encoding="utf-8")   # handy copy for other editors
+
+
+def transcribe(cfg, clip):
+    try:
+        from faster_whisper import WhisperModel
+    except ImportError:
+        sys.exit("faster-whisper is not installed: pip install -r requirements.txt")
+
+    def run(device):
+        key = (cfg["whisper_model"], device)
+        if key not in _MODEL:
+            _MODEL[key] = WhisperModel(cfg["whisper_model"], device=device,
+                                       compute_type="float16" if device == "cuda" else "int8")
+        segs, _ = _MODEL[key].transcribe(str(clip), language="en", word_timestamps=True, vad_filter=True,
+                                         condition_on_previous_text=False)
+        return list(segs)
+
+    dev = cfg["whisper_device"]
+    if dev == "auto":
+        try:
+            segs = run("cuda")
+        except Exception:  # no NVIDIA GPU or CUDA libs missing: CPU is slower but fine for short clips
+            _MODEL.pop((cfg["whisper_model"], "cuda"), None)
+            segs = run("cpu")
+    else:
+        segs = run(dev)
+    words = [(w.start, w.end, w.word.strip()) for s in segs for w in (s.words or []) if w.word.strip()]
+    return chunk_words(words, cfg["max_words"])
+
+
+def chunk_words(words, max_words):
+    chunks, cur = [], []
+    for w in words:
+        if cur and (len(cur) >= max_words or w[0] - cur[-1][1] > 0.4 or re.search(r"[.!?,]$", cur[-1][2])
+                    or sum(len(x[2]) for x in cur) + len(w[2]) > 18):
+            chunks.append(cur)
+            cur = []
+        cur.append(w)
+    if cur:
+        chunks.append(cur)
+    return [{"s": c[0][0], "e": c[-1][1], "t": " ".join(x[2] for x in c), "spk": 0, "on": True} for c in chunks]
+
+
+# ---------- ASS (styled text burned in by ffmpeg/libass) ----------
+
+def ass_color(hex6):
+    hex6 = hex6.lstrip("#")
+    return f"&H00{hex6[4:6]}{hex6[2:4]}{hex6[0:2]}".upper()
+
+
+def ass_time(t):
+    h, rem = divmod(int(round(max(0.0, t) * 100)), 360000)
+    m, rem = divmod(rem, 6000)
+    s, cs = divmod(rem, 100)
+    return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
+
+
+def ass_escape(s):
+    return s.replace("\\", "\\\\").replace("{", "(").replace("}", ")")
+
+
+def build_ass(cfg, caps, title, duration, layout):
+    cy_cfg = cfg["caption_y"]
+    cy = int(1920 * (cy_cfg.get(layout, 0.68) if isinstance(cy_cfg, dict) else cy_cfg))
+    hl = ass_color(cfg["caption_highlight"])
+    spk_colors = cfg.get("speaker_colors") or [cfg.get("caption_color", "FFFFFF")]
+    lines = [
+        "[Script Info]", "ScriptType: v4.00+", "PlayResX: 1080", "PlayResY: 1920", "WrapStyle: 0",
+        "ScaledBorderAndShadow: yes", "",
+        "[V4+ Styles]",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
+        "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, "
+        "MarginR, MarginV, Encoding",
+        f"Style: Cap,{cfg['caption_font']},{cfg['caption_size']},&H00FFFFFF,&H00FFFFFF,{ass_color(cfg['caption_outline'])},"
+        f"&H96000000,-1,0,0,0,100,100,0,0,1,{cfg['caption_outline_w']},3,5,60,60,0,1",
+        f"Style: Title,{cfg['title_font']},{cfg['title_size']},{ass_color(cfg['title_color'])},&H00FFFFFF,"
+        f"{ass_color(cfg['title_outline'])},&HA0000000,-1,-1,0,0,100,100,0,0,1,6,6,8,50,50,0,1",
+        "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+    ]
+    if title.strip():
+        lines.append(f"Dialogue: 1,{ass_time(0)},{ass_time(duration)},Title,,0,0,0,,"
+                     f"{{\\pos(540,{cfg['title_y']})}}{ass_escape(title.strip().upper())}")
+    for c in caps:
+        words = c["t"].upper().split() if cfg["caption_upper"] else c["t"].split()
+        if not words:
+            continue
+        base = ass_color(spk_colors[int(c.get("spk", 0)) % len(spk_colors)])
+        a, b = c["s"], c["e"]
+        step = (b - a) / len(words)
+        for i in range(len(words)):
+            ws, we = a + i * step, (b if i == len(words) - 1 else a + (i + 1) * step)
+            parts = [f"{{\\c{hl}\\fscx112\\fscy112}}{ass_escape(w)}{{\\c{base}\\fscx100\\fscy100}}" if j == i
+                     else ass_escape(w) for j, w in enumerate(words)]
+            lines.append(f"Dialogue: 0,{ass_time(ws)},{ass_time(we)},Cap,,0,0,0,,{{\\pos(540,{cy})\\c{base}}}"
+                         + " ".join(parts))
+    return "\n".join(lines) + "\n"
+
+
+# ---------- video ----------
+
+def stack_geometry(cfg, w, h):
+    """Pixel layout of the stack template, shared with the app's live preview."""
+    gy, gh = cfg["game_panel_y"], cfg["game_panel_h"]
+    rect = cfg.get("items_rect")
+    if not rect:
+        gh = min(1920 - gy - 120, gh + 250)
+    geo = {"gy": gy, "gh": gh, "cw": min(w, int(h * 1080 / gh)) // 2 * 2, "items": None}
+    if rect:
+        rx, ry, rw, rh = rect
+        iw_, ih_ = w * rw, h * rh
+        src = [int(w * rx), int(h * ry), int(iw_), int(ih_)]
+        if cfg.get("items_fit", "stretch") == "stretch":
+            iy = gy + gh
+            geo["items"] = {"x": 0, "y": iy, "w": 1080, "h": (1920 - iy) // 2 * 2, "src": src}
+        else:
+            s = min(cfg["items_max_w"] / iw_, cfg["items_max_h"] / ih_)
+            ow, oh = int(iw_ * s) // 2 * 2, int(ih_ * s) // 2 * 2
+            geo["items"] = {"x": (1080 - ow) // 2, "y": min(gy + gh + cfg["items_gap"], 1920 - oh - 10), "w": ow,
+                            "h": oh, "src": src}
+    return geo
+
+
+def layout_graph(cfg, layout, w, h, inp):
+    if layout == "crop":
+        return [f"[{inp}]crop=ih*9/16:ih,scale=1080:1920,setsar=1,ass=subs.ass[v]"]
+    geo = stack_geometry(cfg, w, h)
+    g = [f"[{inp}]split=3[la][lb][lc]"]
+    if cfg.get("stack_bg") == "blur":
+        g.append("[la]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=30:3,"
+                 "eq=brightness=-0.28,setsar=1[bg]")
+    else:
+        g.append("[la]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,"
+                 "drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill,setsar=1[bg]")
+    g.append(f"[lb]crop={geo['cw']}:{h}:(iw-{geo['cw']})/2:0,scale=1080:{geo['gh']},setsar=1[g]")
+    g.append(f"[bg][g]overlay=0:{geo['gy']}[t1]")
+    last = "t1"
+    it = geo["items"]
+    if it:
+        sx, sy, sw, sh = it["src"]
+        g.append(f"[lc]crop={sw}:{sh}:{sx}:{sy},scale={it['w']}:{it['h']},setsar=1[it]")
+        g.append(f"[t1][it]overlay={it['x']}:{it['y']}[t2]")
+        last = "t2"
+    else:
+        g.append("[lc]nullsink")
+    g.append(f"[{last}]ass=subs.ass[v]")
+    return g
+
+
+def output_path(cfg, name):
+    return (Path(cfg["output_dir"]) / f"{name}_short.mp4").resolve()
+
+
+def stamp(wd, cfg=None):
+    meta = load_meta(wd)
+    meta.pop("rendered", None)
+    style = {k: (cfg or load_cfg()).get(k) for k in DEFAULTS if k.startswith(("caption", "title", "speaker", "stack",
+                                                                               "items", "game"))}
+    blob = json.dumps([read_captions(wd), meta, style], sort_keys=True).encode()
+    return hashlib.sha1(blob).hexdigest()
+
+
+def render(cfg, name, log=print):
+    wd = Path(cfg["work_dir"]) / name
+    meta = load_meta(wd)
+    src = Path(meta["source"])
+    if not src.exists():
+        raise FileNotFoundError(f"source video missing: {src}")
+    w, h, dur, has_audio = probe(cfg, src)
+    ks = kept(segments_of(meta, dur))
+    if not ks:
+        raise ValueError("every part of the clip is cut, nothing to render")
+    length = sum(g["e"] - g["s"] for g in ks)
+    caps = remap_captions([c for c in read_captions(wd) if c.get("on", True)], ks)
+    layout = meta.get("layout") or cfg["layout"]
+    (wd / "subs.ass").write_text(build_ass(cfg, caps, meta.get("title", ""), length, layout), encoding="utf-8")
+
+    g = []
+    for i, k in enumerate(ks):
+        g.append(f"[0:v]trim=start={k['s']:.3f}:end={k['e']:.3f},setpts=PTS-STARTPTS[v{i}]")
+        if has_audio:
+            g.append(f"[0:a]atrim=start={k['s']:.3f}:end={k['e']:.3f},asetpts=PTS-STARTPTS,"
+                     f"volume={float(k.get('vol', 1.0)):.3f}[a{i}]")
+    if has_audio:
+        g.append("".join(f"[v{i}][a{i}]" for i in range(len(ks))) + f"concat=n={len(ks)}:v=1:a=1[vc][ac0]")
+        g.append("[ac0]loudnorm=I=-14:TP=-1.5:LRA=11[ac]" if meta.get("normalize") else "[ac0]anull[ac]")
+    else:
+        g.append("".join(f"[v{i}]" for i in range(len(ks))) + f"concat=n={len(ks)}:v=1:a=0[vc]")
+    g += layout_graph(cfg, layout, w, h, "vc")
+
+    out = output_path(cfg, name)
+    cmd = [cfg["ffmpeg"], "-y", "-v", "error", "-i", str(src.resolve()), "-filter_complex", ";".join(g), "-map", "[v]"]
+    if has_audio:
+        cmd += ["-map", "[ac]", "-c:a", "aac", "-b:a", "192k", "-ar", "48000"]
+    cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+            str(out)]
+    log(f"rendering {name} ({layout}, {length:.1f}s, {len(ks)} part(s))")
+    subprocess.run(cmd, check=True, cwd=wd)   # cwd so the ass filter gets a plain relative path on Windows
+    meta["rendered"] = stamp(wd, cfg)
+    save_meta(wd, meta)
+    return out
+
+
+def grid_frame(cfg, src, out, at=None):
+    w, h, dur, _ = probe(cfg, src)
+    grid = ",".join(f"drawbox=x=iw*{i / 20}:y=0:w=1:h=ih:color=yellow@0.6" for i in range(1, 20))
+    grid += "," + ",".join(f"drawbox=x=0:y=ih*{i / 20}:w=iw:h=1:color=yellow@0.6" for i in range(1, 20))
+    rect = cfg.get("items_rect")
+    if rect:
+        grid += f",drawbox=x=iw*{rect[0]}:y=ih*{rect[1]}:w=iw*{rect[2]}:h=ih*{rect[3]}:color=red:t=4"
+    t = at if at is not None else min(dur / 2, 5)
+    subprocess.run([cfg["ffmpeg"], "-y", "-v", "error", "-ss", f"{t:.2f}", "-i", str(src), "-frames:v", "1",
+                    "-vf", grid, str(out)], check=True)
+    return out
+
+
+# ---------- prep ----------
+
+def find_clips(cfg, paths):
+    if not paths:
+        if not cfg["inbox"]:
+            sys.exit("Set your clip folder in the app's Settings, or pass files: python shorts.py prep <clip.mp4>")
+        paths = [cfg["inbox"]]
+    files = []
+    for p in paths:
+        p = Path(os.path.expandvars(os.path.expanduser(str(p))))
+        if p.is_dir():
+            files += [f for f in sorted(p.rglob("*")) if f.suffix.lower() in VIDEO_EXT]
+        elif p.exists():
+            files.append(p)
+        else:
+            files += [Path(f) for f in glob.glob(str(p))]
+    return files
+
+
+def prep_one(cfg, clip, redo=False, log=print):
+    clip = Path(clip)
+    name = slug(clip)
+    wd = Path(cfg["work_dir"]) / name
+    if (wd / "clip.json").exists() and read_captions(wd) and not redo:
+        return name, False
+    wd.mkdir(parents=True, exist_ok=True)
+    log(f"transcribing {clip.name}")
+    write_captions(wd, transcribe(cfg, clip))
+    meta = load_meta(wd) if (wd / "clip.json").exists() else {}
+    meta["source"] = str(clip.resolve())
+    meta.setdefault("title", "")
+    meta.setdefault("layout", cfg["layout"])
+    save_meta(wd, meta)
+    return name, True
+
+
+# ---------- CLI ----------
+
+def main():
+    p = argparse.ArgumentParser(description="cliplock")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("prep")
+    s.add_argument("paths", nargs="*")
+    s.add_argument("--redo", action="store_true")
+    r = sub.add_parser("render")
+    r.add_argument("names", nargs="*")
+    r.add_argument("--force", action="store_true")
+    f = sub.add_parser("frame")
+    f.add_argument("clip")
+    a = p.parse_args()
+    cfg = load_cfg()
+    if a.cmd == "prep":
+        n = sum(prep_one(cfg, c, a.redo)[1] for c in find_clips(cfg, a.paths))
+        print(f"{n} clip(s) prepped.")
+    elif a.cmd == "render":
+        names = a.names or sorted(p.name for p in Path(cfg["work_dir"]).iterdir() if (p / "clip.json").exists())
+        for n in names:
+            wd = Path(cfg["work_dir"]) / n
+            if a.names or a.force or load_meta(wd).get("rendered") != stamp(wd, cfg):
+                print(f"  -> {render(cfg, n)}")
+    else:
+        out = grid_frame(cfg, a.clip, Path(cfg["work_dir"]) / f"grid_{slug(a.clip)}.png")
+        print(f"Saved {out}")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,9 @@
+# your data, never committed
+shorts_config.json
+shorts_work/
+shorts_out/
+clips/
+cliplock.log
+.shortcuts
+__pycache__/
+*.new
