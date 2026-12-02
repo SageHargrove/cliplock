@@ -158,7 +158,8 @@ def get_clip(name):
     except Exception:
         return jsonify({**info, "error": "source video missing or unreadable"}), 200
     info.update(captions=shorts.read_captions(p), segments=shorts.segments_of(meta, dur), duration=dur,
-                width=w, height=h, has_audio=has_audio, stack=shorts.stack_geometry(c, w, h))
+                width=w, height=h, has_audio=has_audio, stack=shorts.stack_geometry(c, w, h),
+                hp={lay: shorts.hp_geometry(c, lay, w, h) for lay in ("crop", "stack")})
     return jsonify(info)
 
 
@@ -229,7 +230,7 @@ def set_config():
     b = request.get_json(force=True)
     allowed = {"inbox", "layout", "whisper_model", "max_words", "caption_upper", "caption_font", "caption_size",
                "speaker_colors", "caption_highlight", "caption_outline", "caption_outline_w", "caption_y",
-               "title_font", "title_size", "title_color", "title_outline", "stack_bg", "items_rect", "items_fit"}
+               "title_font", "title_size", "title_color", "title_outline", "stack_bg", "items_rect", "items_fit", "hp_rect", "hp_height", "hp_layouts"}
     shorts.save_cfg({k: v for k, v in b.items() if k in allowed})
     return jsonify(cfg())
 
@@ -239,6 +240,8 @@ def frame(name):
     c = cfg()
     if "rect" in request.args:
         c["items_rect"] = json.loads(request.args["rect"])
+    if "hp" in request.args:
+        c["hp_rect"] = json.loads(request.args["hp"])
     meta = shorts.load_meta(wd(name))
     out = Path(c["work_dir"]) / name / "grid.png"
     shorts.grid_frame(c, meta["source"], out, float(request.args.get("t", 3)))

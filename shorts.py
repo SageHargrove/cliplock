@@ -50,6 +50,10 @@ DEFAULTS = {
     "items_max_h": 330,
     "items_gap": 20,
     "items_fit": "stretch",           # stretch (fill the bottom) | fit (keep icon shape)
+    # HP bar, overlaid on the left edge of the gameplay (keeps its shape)
+    "hp_rect": [0.2083, 0.6157, 0.1042, 0.2639],
+    "hp_height": 360,
+    "hp_layouts": ["stack", "crop"],
 }
 
 VIDEO_EXT = {".mp4", ".mkv", ".mov", ".webm"}
@@ -316,11 +320,36 @@ def stack_geometry(cfg, w, h):
     return geo
 
 
+def hp_geometry(cfg, layout, w, h):
+    """Where the HP bar goes in the 1080x1920 frame, or None if it's off for this layout."""
+    rect = cfg.get("hp_rect")
+    if not rect or layout not in (cfg.get("hp_layouts") or []):
+        return None
+    rx, ry, rw, rh = rect
+    src = [int(w * rx), int(h * ry), int(w * rw) // 2 * 2, int(h * rh) // 2 * 2]
+    oh = int(cfg.get("hp_height", 360)) // 2 * 2
+    ow = int(src[2] * oh / src[3]) // 2 * 2
+    if layout == "stack":
+        geo = stack_geometry(cfg, w, h)
+        y = geo["gy"] + geo["gh"] - oh - 20
+    else:
+        y = int(1920 * 0.46)
+    return {"x": 20, "y": y, "w": ow, "h": oh, "src": src}
+
+
 def layout_graph(cfg, layout, w, h, inp):
+    hp = hp_geometry(cfg, layout, w, h)
+    hp_chain = []
+    if hp:
+        sx, sy, sw, sh = hp["src"]
+        hp_chain = [f"[lh]crop={sw}:{sh}:{sx}:{sy},scale={hp['w']}:{hp['h']},setsar=1[hpv]"]
     if layout == "crop":
-        return [f"[{inp}]crop=ih*9/16:ih,scale=1080:1920,setsar=1,ass=subs.ass[v]"]
+        if not hp:
+            return [f"[{inp}]crop=ih*9/16:ih,scale=1080:1920,setsar=1,ass=subs.ass[v]"]
+        return [f"[{inp}]split=2[lb][lh]", "[lb]crop=ih*9/16:ih,scale=1080:1920,setsar=1[base]"] + hp_chain + \
+               [f"[base][hpv]overlay={hp['x']}:{hp['y']}[o]", "[o]ass=subs.ass[v]"]
     geo = stack_geometry(cfg, w, h)
-    g = [f"[{inp}]split=3[la][lb][lc]"]
+    g = [f"[{inp}]split={4 if hp else 3}[la][lb][lc]{'[lh]' if hp else ''}"]
     if cfg.get("stack_bg") == "blur":
         g.append("[la]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=30:3,"
                  "eq=brightness=-0.28,setsar=1[bg]")
@@ -338,6 +367,10 @@ def layout_graph(cfg, layout, w, h, inp):
         last = "t2"
     else:
         g.append("[lc]nullsink")
+    if hp:
+        g += hp_chain
+        g.append(f"[{last}][hpv]overlay={hp['x']}:{hp['y']}[t3]")
+        last = "t3"
     g.append(f"[{last}]ass=subs.ass[v]")
     return g
 
@@ -350,7 +383,7 @@ def stamp(wd, cfg=None):
     meta = load_meta(wd)
     meta.pop("rendered", None)
     style = {k: (cfg or load_cfg()).get(k) for k in DEFAULTS if k.startswith(("caption", "title", "speaker", "stack",
-                                                                               "items", "game"))}
+                                                                               "items", "game", "hp"))}
     blob = json.dumps([read_captions(wd), meta, style], sort_keys=True).encode()
     return hashlib.sha1(blob).hexdigest()
 
@@ -403,6 +436,9 @@ def grid_frame(cfg, src, out, at=None):
     rect = cfg.get("items_rect")
     if rect:
         grid += f",drawbox=x=iw*{rect[0]}:y=ih*{rect[1]}:w=iw*{rect[2]}:h=ih*{rect[3]}:color=red:t=4"
+    hr = cfg.get("hp_rect")
+    if hr:
+        grid += f",drawbox=x=iw*{hr[0]}:y=ih*{hr[1]}:w=iw*{hr[2]}:h=ih*{hr[3]}:color=cyan:t=4"
     t = at if at is not None else min(dur / 2, 5)
     subprocess.run([cfg["ffmpeg"], "-y", "-v", "error", "-ss", f"{t:.2f}", "-i", str(src), "-frames:v", "1",
                     "-vf", grid, str(out)], check=True)

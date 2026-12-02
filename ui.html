@@ -44,7 +44,8 @@
   .phone video { position:absolute; }
   .panel { position:absolute; overflow:hidden; }
   .panel > video { inset:0; width:100%; height:100%; object-fit:cover; }
-  #items > video { object-fit:fill; inset:auto; }
+  #items > video, #hp > video { object-fit:fill; inset:auto; }
+  #hp { z-index:2; }
   #bgv { inset:0; width:100%; height:100%; object-fit:cover; filter:blur(14px) brightness(.7); transform:scale(1.08); }
   #outv { inset:0; width:100%; height:100%; object-fit:contain; background:#000; z-index:5; }
   .ov { position:absolute; left:4%; right:4%; text-align:center; pointer-events:none; z-index:3; }
@@ -167,8 +168,14 @@
   <div class="row"><label>Items box</label>
     <span class="dim">x</span><input type="number" id="rx" step="0.005"><span class="dim">y</span><input type="number" id="ry" step="0.005">
     <span class="dim">w</span><input type="number" id="rw" step="0.005"><span class="dim">h</span><input type="number" id="rh" step="0.005">
-    <button id="previewBox">Check on current clip</button></div>
-  <div class="dim">Fractions of the screen. Pause a clip on a frame where your items show, then check: yellow lines every 5%, red box = what goes under the gameplay.</div>
+    </div>
+  <div class="row"><label>HP bar box</label>
+    <span class="dim">x</span><input type="number" id="hx" step="0.005"><span class="dim">y</span><input type="number" id="hy" step="0.005">
+    <span class="dim">w</span><input type="number" id="hw" step="0.005"><span class="dim">h</span><input type="number" id="hh" step="0.005">
+    <span class="dim">size</span><input type="number" id="hsz" min="120" max="900" step="10"></div>
+  <div class="row"><label>Show HP in</label><label style="width:auto"><input type="checkbox" id="hpCrop"> Full screen</label><label style="width:auto"><input type="checkbox" id="hpStack"> Stack</label></div>
+  <div class="row"><button id="previewBox">Check boxes on current clip</button></div>
+  <div class="dim">Boxes are fractions of the screen. Pause a clip on a frame where your items and HP show, then check: yellow lines every 5%, red box = items, cyan box = HP bar.</div>
   <img id="gridImg" alt="">
   <div class="actions" style="margin-top:14px;justify-content:flex-end">
     <button id="sCancel">Close</button><button class="primary" id="sSave">Save settings</button></div>
@@ -255,6 +262,7 @@ function renderMain(){
         <video id="bgv" muted playsinline preload="auto"></video>
         <div class="panel" id="game"><video id="vid" playsinline preload="auto"></video></div>
         <div class="panel" id="items"><video id="itv" muted playsinline preload="auto"></video></div>
+        <div class="panel" id="hp"><video id="hpv" muted playsinline preload="auto"></video></div>
         <div class="ov ttl" id="ttl"></div>
         <div class="ov cap" id="cap"></div>
         <video id="outv" controls playsinline style="display:none"></video>
@@ -341,11 +349,11 @@ function renderMain(){
   $('#vol').oninput = e => { const v = +e.target.value/100; selected().forEach(g => { if(g.keep) g.vol = v; }); $('#volLab').textContent = e.target.value + '%'; markDirty('vol'); renderTimeline(); };
   setTool(tool);
   setupTimeline();
-  $('#vid').src = `/media/source/${enc()}`; $('#bgv').src = $('#vid').src; $('#itv').src = $('#vid').src;
+  $('#vid').src = `/media/source/${enc()}`; ['#bgv','#itv','#hpv'].forEach(x => $(x).src = $('#vid').src);
   setTab(); renderCaps(); resetHistory(); renderTimeline(); updateStatus();
 }
 
-function slaves(){ return ['#bgv','#itv'].map(s => $(s)).filter(x => x && x.style.display !== 'none'); }
+function slaves(){ return ['#bgv','#itv','#hpv'].map(s => $(s)).filter(x => x && x.style.display !== 'none' && x.parentElement.style.display !== 'none'); }
 function togglePlay(){ const v = $('#vid'); if(tab!=='source') return; ensureAudio(); v.paused ? v.play() : v.pause(); }
 function seek(t){ const v = $('#vid'); v.currentTime = Math.max(0, Math.min(cur.duration || 1e9, t)); }
 
@@ -382,6 +390,12 @@ function applyLayout(){
       Object.assign(iv.style, {width:(cur.width*zx)+'px', height:(cur.height*zy)+'px', left:(-sx*zx)+'px', top:(-sy*zy)+'px'});
     } else items.style.display = 'none';
   }
+  const hp = cur.hp && cur.hp[layout], hpd = $('#hp');
+  if(hp){
+    const [sx, sy, sw, sh] = hp.src, hv = $('#hpv'), zx = (hp.w*k) / sw, zy = (hp.h*k) / sh;
+    Object.assign(hpd.style, {display:'', left:(hp.x*k)+'px', top:(hp.y*k)+'px', width:(hp.w*k)+'px', height:(hp.h*k)+'px'});
+    Object.assign(hv.style, {width:(cur.width*zx)+'px', height:(cur.height*zy)+'px', left:(-sx*zx)+'px', top:(-sy*zy)+'px'});
+  } else hpd.style.display = 'none';
   const v = $('#vid'); slaves().forEach(x => { x.currentTime = v.currentTime; if(!v.paused) x.play().catch(()=>{}); });
   updateOverlay();
 }
@@ -660,16 +674,19 @@ function openSettings(){
   $('#sTFont').value = c.title_font; $('#sTSize').value = c.title_size; $('#sTCol').value = hex(c.title_color); $('#sTOut').value = hex(c.title_outline);
   $('#sBg').value = c.stack_bg || 'black'; $('#sFit').value = c.items_fit || 'stretch';
   const r = c.items_rect || [0.005, 0.86, 0.27, 0.135]; ['rx','ry','rw','rh'].forEach((id, i) => $('#'+id).value = r[i]);
+  const hr = c.hp_rect || [0.2083, 0.6157, 0.1042, 0.2639]; ['hx','hy','hw','hh'].forEach((id, i) => $('#'+id).value = hr[i]);
+  $('#hsz').value = c.hp_height || 360; const hl = c.hp_layouts || []; $('#hpCrop').checked = hl.includes('crop'); $('#hpStack').checked = hl.includes('stack');
   $('#gridImg').style.display = 'none';
   $('#settings').showModal();
 }
 const rect = () => ['rx','ry','rw','rh'].map(id => +$('#'+id).value);
+const hpRect = () => ['hx','hy','hw','hh'].map(id => +$('#'+id).value);
 $('#settingsBtn').onclick = openSettings;
 $('#sCancel').onclick = () => $('#settings').close();
 $('#previewBox').onclick = () => {
   if(!cur) return toast('Open a clip first');
   const t = $('#vid') ? $('#vid').currentTime : 3;
-  const img = $('#gridImg'); img.style.display = 'block'; img.src = `/api/frame/${enc()}?t=${t.toFixed(2)}&rect=${encodeURIComponent(JSON.stringify(rect()))}&v=${Date.now()}`;
+  const img = $('#gridImg'); img.style.display = 'block'; img.src = `/api/frame/${enc()}?t=${t.toFixed(2)}&rect=${encodeURIComponent(JSON.stringify(rect()))}&hp=${encodeURIComponent(JSON.stringify(hpRect()))}&v=${Date.now()}`;
 };
 $('#sSave').onclick = async () => {
   const body = { inbox:$('#sInbox').value.trim().replace(/^"|"$/g, ''), layout:$('#sLayout').value, whisper_model:$('#sModel').value,
@@ -678,7 +695,8 @@ $('#sSave').onclick = async () => {
     caption_outline:unhex($('#sOut').value), caption_outline_w:+$('#sOutW').value,
     caption_y:{crop:+$('#sYcrop').value, stack:+$('#sYstack').value},
     title_font:$('#sTFont').value.trim() || 'Impact', title_size:+$('#sTSize').value, title_color:unhex($('#sTCol').value), title_outline:unhex($('#sTOut').value),
-    stack_bg:$('#sBg').value, items_fit:$('#sFit').value, items_rect:rect() };
+    stack_bg:$('#sBg').value, items_fit:$('#sFit').value, items_rect:rect(),
+    hp_rect:hpRect(), hp_height:+$('#hsz').value, hp_layouts:[...($('#hpCrop').checked ? ['crop'] : []), ...($('#hpStack').checked ? ['stack'] : [])] };
   try {
     cfg = await post('/api/config', body); toast('Settings saved'); $('#settings').close();
     if(cur){ if(dirty) await save(); await openClip(cur.name, true); }
