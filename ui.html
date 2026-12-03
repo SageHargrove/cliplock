@@ -66,6 +66,8 @@
   .phone.moving .ov, .phone.moving .brand, .phone.moving #hp { pointer-events:auto; cursor:move; outline:2px dashed rgba(240,200,90,.9); outline-offset:2px; }
   .phone.moving .pctl { display:none; }
   .ph-ghost { opacity:.45; }
+  .savedrow { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-bottom:10px; padding-bottom:8px; border-bottom:1px dashed var(--line); }
+  .savedrow select { min-width:150px; }
   .lookbar { padding-bottom:10px; margin-bottom:10px; border-bottom:1px solid var(--line); }
   .fontsel { width:200px; }
   .tpre { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px; }
@@ -950,7 +952,7 @@ function setupLooks(){
 
 function fillStyle(){
   const c = cfg;
-  fillFontSelects(); if($('#lookSel')) fillLooks();
+  fillFontSelects(); if($('#lookSel')) fillLooks(); fillSaved();
   $('#sCapFont').value = c.caption_font; $('#sSize').value = c.caption_size; $('#sUpper').checked = !!c.caption_upper;
   const sc = c.speaker_colors || ['FFFFFF','5CE1E6','FF8FB1','B9F27C']; [0,1,2,3].forEach(i => $('#sp'+i).value = hex(sc[i] || 'FFFFFF'));
   $('#sHl').value = hex(c.caption_highlight); $('#sOut').value = hex(c.caption_outline); $('#sOutW').value = c.caption_outline_w;
@@ -975,7 +977,7 @@ function styleBody(){
 }
 async function saveStyle(){
   const body = styleBody(); if(window._sendPos){ body.positions = cfg.positions; window._sendPos = false; }
-  try { cfg = await post('/api/config', body); await refreshGeometry(); refresh(); }
+  try { cfg = await post('/api/config', body); await refreshGeometry(); refresh(); fillSaved(); fillLooks(); }
   catch(e){ toast('Style not saved: ' + e.message); }
 }
 async function refreshGeometry(){
@@ -1002,8 +1004,69 @@ function clearDragged(key, layouts){
   const pos = JSON.parse(JSON.stringify(cfg.positions || {}));
   layouts.forEach(l => { if(pos[l]) delete pos[l][key]; }); return pos;
 }
+// ---------- saved presets per tab (captions / title / badge) ----------
+const SAVED_KEYS = {
+  cap: ['caption_font','caption_size','caption_upper','speaker_colors','caption_highlight','caption_outline','caption_outline_w','caption_y'],
+  ttl: ['title_font','title_size','title_color','title_outline','title_italic','title_fade'],
+  brand: ['brand_enabled','brand_text','brand_size','brand_pos'],
+};
+const SAVED_LABEL = {cap:'captions', ttl:'title style', brand:'badge'};
+function presetSnap(g){
+  const o = Object.fromEntries(SAVED_KEYS[g].filter(k => k in cfg).map(k => [k, JSON.parse(JSON.stringify(cfg[k]))]));
+  if(g === 'brand') o._spots = Object.fromEntries(['crop','stack'].map(l => [l, ((cfg.positions || {})[l] || {}).brand || null]));
+  return o;
+}
+function fillSaved(){
+  Object.keys(SAVED_KEYS).forEach(g => {
+    const sel = $('#saved_' + g); if(!sel) return;
+    const items = (cfg.saved || {})[g] || {}, names = Object.keys(items).sort((a, b) => a.localeCompare(b));
+    const match = names.find(n => stable(items[n]) === stable(presetSnap(g)));
+    sel.innerHTML = `<option value="">${names.length ? 'Pick a saved ' + SAVED_LABEL[g] + '…' : 'No saved ' + SAVED_LABEL[g] + ' yet'}</option>` +
+      names.map(n => `<option>${n.replace(/</g,'&lt;')}</option>`).join('');
+    sel.value = match || '';
+    $('#savedDel_' + g).disabled = !match;
+  });
+}
+function setupSaved(){
+  Object.keys(SAVED_KEYS).forEach(g => {
+    const pane = document.querySelector(`.spane[data-p="${g}"]`);
+    pane.insertAdjacentHTML('afterbegin', `<div class="savedrow"><span class="dim">Saved</span><select id="saved_${g}"></select>
+      <button id="savedAs_${g}">Save current as…</button><button id="savedDel_${g}">Delete</button><span id="savedName_${g}"></span></div>`);
+    $('#saved_' + g).onchange = async e => {
+      const v = ((cfg.saved || {})[g] || {})[e.target.value]; if(!v) return;
+      const body = JSON.parse(JSON.stringify(v));
+      if(g === 'brand'){
+        const pos = JSON.parse(JSON.stringify(cfg.positions || {}));
+        ['crop','stack'].forEach(l => { pos[l] = pos[l] || {}; const sp = (body._spots || {})[l]; if(sp) pos[l].brand = sp; else delete pos[l].brand; });
+        body.positions = pos; delete body._spots;
+      }
+      cfg = await post('/api/config', body); await refreshGeometry(); fillStyle(); refresh();
+    };
+    $('#savedAs_' + g).onclick = () => {
+      const box = $('#savedName_' + g);
+      if($('#savedIn_' + g)) return $('#savedIn_' + g).focus();
+      box.innerHTML = `<input id="savedIn_${g}" placeholder="name it" style="width:130px"> <button class="primary" id="savedOk_${g}">Save</button>`;
+      const go = async () => {
+        const name = $('#savedIn_' + g).value.trim(); if(!name) return;
+        const saved = JSON.parse(JSON.stringify(cfg.saved || {})); saved[g] = saved[g] || {}; saved[g][name] = presetSnap(g);
+        cfg = await post('/api/config', {saved}); box.innerHTML = ''; toast(`Saved ${SAVED_LABEL[g]} "${name}"`); fillSaved();
+      };
+      $('#savedOk_' + g).onclick = go;
+      $('#savedIn_' + g).onkeydown = e => { e.stopPropagation(); if(e.key === 'Enter') go(); if(e.key === 'Escape') box.innerHTML = ''; };
+      $('#savedIn_' + g).focus();
+    };
+    $('#savedDel_' + g).onclick = async () => {
+      const name = $('#saved_' + g).value, b = $('#savedDel_' + g); if(!name) return;
+      if(!b.dataset.arm){ b.dataset.arm = 1; b.textContent = 'Click again'; setTimeout(() => { delete b.dataset.arm; b.textContent = 'Delete'; }, 3000); return; }
+      delete b.dataset.arm; b.textContent = 'Delete';
+      const saved = JSON.parse(JSON.stringify(cfg.saved || {})); delete (saved[g] || {})[name];
+      cfg = await post('/api/config', {saved}); toast(`Deleted "${name}"`); fillSaved();
+    };
+  });
+}
+
 function setupStyle(){
-  setupLooks(); loadFonts();
+  setupSaved(); setupLooks(); loadFonts();
   $('#bPos').addEventListener('change', () => { cfg.positions = clearDragged('brand', [$('#layout')?.value || 'crop']); window._sendPos = true; });
 
   $('#tPresets').innerHTML = TITLE_PRESETS.map((p, i) => `<button data-i="${i}" style="color:#${p.c};font-family:'${p.f}',Impact;font-style:${p.i ? 'italic' : 'normal'};-webkit-text-stroke:.6px #${p.o}">${p.n}</button>`).join('');
@@ -1019,7 +1082,7 @@ function setupStyle(){
   });
   fillStyle();
   document.querySelectorAll('.fontsel').forEach(el => el.addEventListener('change', () => el.style.fontFamily = `'${el.value}'`));
-  document.querySelectorAll('.spane input:not([type=file]), .spane select').forEach(el => {
+  document.querySelectorAll('.spane input:not([type=file]), .spane select').forEach(el => { if(el.closest('.savedrow')) return;
     el.addEventListener(el.type === 'color' || el.tagName === 'SELECT' || el.type === 'checkbox' ? 'change' : 'input',
       () => { clearTimeout(window._st); window._st = setTimeout(saveStyle, 350); });
   });

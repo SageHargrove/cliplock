@@ -181,6 +181,7 @@ def remap_captions(caps, ks):
 LOOK_KEYS = ["caption_font", "caption_size", "caption_upper", "speaker_colors", "caption_highlight", "caption_outline",
              "caption_outline_w", "caption_y", "title_font", "title_size", "title_color", "title_outline", "title_italic",
              "title_fade", "brand_enabled", "brand_text", "brand_size", "brand_pos", "stack_bg", "items_fit", "positions"]
+# per-tab saved presets live in cfg["saved"] = {"cap": {name: {...}}, "ttl": {...}, "brand": {...}}
 
 
 def _font_info(path):
