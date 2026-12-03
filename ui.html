@@ -341,7 +341,7 @@ function renderMain(){
           <div class="hint" id="bHint">No logo yet, so the badge is text only. Download the Twitch "Glitch" logo PNG from Twitch's brand assets page and upload it here.</div>
           <div class="row"><label>Show</label><label style="width:auto"><input type="checkbox" id="bOn"> Logo + handle on every short</label></div>
           <div class="row"><label>Handle</label><input id="bTxt" style="width:160px" placeholder="snairdl"><span class="dim">size</span><input type="number" id="bSize" min="30" max="160"></div>
-          <div class="row"><label>Position</label><select id="bPos"><option value="under_title">Under the title</option><option value="top_left">Top left</option><option value="top_right">Top right</option><option value="bottom_left">Bottom left</option><option value="bottom_right">Bottom right</option></select>
+          <div class="row"><label>Position</label><select id="bPos"></select><span class="dim" id="bPosFor"></span>
             <span class="dim">or drag it with Move things</span></div>
           <div class="row"><label>Logo</label><input type="file" id="bLogo" accept="image/png,image/jpeg,image/webp" style="max-width:240px"><span class="dim" id="bLogoState"></span></div>
         </div>
@@ -385,7 +385,7 @@ function renderMain(){
   </div>`;
   $('#title').value = cur.title || ''; $('#layout').value = cur.layout || cfg.layout; $('#norm').checked = !!cur.normalize;
   $('#title').oninput = () => { markDirty('title'); updateOverlay(); clearTimeout(window._tg); window._tg = setTimeout(refreshGeometry, 350); };
-  $('#layout').onchange = () => { markDirty(); applyLayout(); };
+  $('#layout').onchange = () => { markDirty(); applyLayout(); fillBrandPos(); refreshGeometry(); };
   $('#norm').onchange = markDirty;
   $('#tSrc').onclick = () => { tab='source'; setTab(); };
   $('#tOut').onclick = () => { tab='output'; setTab(); };
@@ -534,7 +534,7 @@ function updateOverlay(){
   cap.style.display = ttl.style.display = src ? '' : 'none';
   Object.assign(cap.style, {top:(yc*100)+'%', fontSize:(H*cfg.caption_size/1920)+'px', fontFamily:`"${cfg.caption_font}", "Arial Black", sans-serif`,
     webkitTextStroke:`${(2*cfg.caption_outline_w/cfg.caption_size).toFixed(3)}em #${cfg.caption_outline}`});
-  const pl = (cfg.positions || {})[layout] || {}, tp = pl.title || [540, cfg.title_y];
+  const pl = (cfg.positions || {})[layout] || {}, tp = pl.title || titleDefault(layout);
   ttl.classList.toggle('straight', cfg.title_italic === false);
   cap.style.left = ((pl.caption_x ?? 540) / 1080 * 100) + '%';
   ttl.style.left = (tp[0] / 1080 * 100) + '%';
@@ -749,6 +749,17 @@ async function save(){
   Object.assign(cur, info); dirty = false; sortCaps(); renderCaps(); updateStatus(); refresh();
 }
 
+const titleDefault = layout => [540, layout === 'crop' ? (cfg.title_y_crop ?? 470) : cfg.title_y];
+const BRAND_SPOTS = {crop:[['bottom_right','Bottom right'],['bottom_left','Bottom left'],['top_left','Top left'],['top_right','Top right'],['under_title','Under the title']],
+                     stack:[['under_title','Under the title'],['top_left','Top left'],['top_right','Top right']]};
+function brandSpot(layout){ const bp = cfg.brand_pos, p = typeof bp === 'object' && bp ? bp[layout] : bp; return BRAND_SPOTS[layout].some(o => o[0] === p) ? p : BRAND_SPOTS[layout][0][0]; }
+function fillBrandPos(){
+  const layout = $('#layout')?.value || cfg.layout || 'crop';
+  $('#bPos').innerHTML = BRAND_SPOTS[layout].map(([v, n]) => `<option value="${v}">${n}</option>`).join('');
+  $('#bPos').value = brandSpot(layout);
+  $('#bPosFor').textContent = layout === 'stack' ? 'for stack' : 'for full screen';
+}
+
 // ---------- move things: drag title / badge / captions / HP bar, saved per layout ----------
 var moving = false;
 function setupMove(){
@@ -779,7 +790,7 @@ function setupMove(){
         const layout = $('#layout').value, pos = JSON.parse(JSON.stringify(cfg.positions || {})), pl = pos[layout] = pos[layout] || {};
         const clampX = x => Math.round(Math.max(0, Math.min(1080, x))), clampY = y => Math.round(Math.max(0, Math.min(1920, y)));
         const body = {positions:pos};
-        if(what === 'title'){ const t = pl.title || [540, cfg.title_y]; pl.title = [clampX(t[0] + dx), clampY(t[1] + dy)]; }
+        if(what === 'title'){ const t = pl.title || titleDefault(layout); pl.title = [clampX(t[0] + dx), clampY(t[1] + dy)]; }
         if(what === 'brand'){ const b = cur.brand[layout]; pl.brand = [clampX(b.x0 + b.w / 2 + dx), clampY(b.y + dy)]; }
         if(what === 'hp'){ const h = cur.hp[layout]; pl.hp = [clampX(h.x + dx), clampY(h.y + dy)]; }
         if(what === 'caption'){
@@ -872,7 +883,7 @@ function fillStyle(){
   $('#sYcrop').value = cy.crop; $('#sYstack').value = cy.stack;
   $('#sTItal').checked = c.title_italic !== false;
   $('#sTFont').value = c.title_font; $('#sTSize').value = c.title_size; $('#sTCol').value = hex(c.title_color); $('#sTOut').value = hex(c.title_outline);
-  $('#bOn').checked = !!c.brand_enabled; $('#bTxt').value = c.brand_text || ''; $('#bSize').value = c.brand_size || 64; $('#bPos').value = c.brand_pos || 'under_title';
+  $('#bOn').checked = !!c.brand_enabled; $('#bTxt').value = c.brand_text || ''; $('#bSize').value = c.brand_size || 64; fillBrandPos();
   const hasLogo = cur && cur.brand && (cur.brand.crop?.logo || cur.brand.stack?.logo);
   $('#bHint').style.display = hasLogo ? 'none' : ''; $('#bLogoState').textContent = hasLogo ? 'current: ' + c.brand_logo : '';
   $('#sBg').value = c.stack_bg || 'black'; $('#sFit').value = c.items_fit || 'stretch';
@@ -885,12 +896,13 @@ function styleBody(){
     caption_outline:unhex($('#sOut').value), caption_outline_w:+$('#sOutW').value,
     caption_y:{crop:+$('#sYcrop').value, stack:+$('#sYstack').value},
     title_font:$('#sTFont').value.trim() || 'Impact', title_size:+$('#sTSize').value, title_color:unhex($('#sTCol').value), title_outline:unhex($('#sTOut').value), title_italic:$('#sTItal').checked,
-    brand_enabled:$('#bOn').checked, brand_text:$('#bTxt').value.trim(), brand_size:+$('#bSize').value, brand_pos:$('#bPos').value,
+    brand_enabled:$('#bOn').checked, brand_text:$('#bTxt').value.trim(), brand_size:+$('#bSize').value, brand_pos:brandPosBody(),
     stack_bg:$('#sBg').value, shop_detect:$('#shopOn').checked, items_fit:$('#sFit').value, hp_side:$('#hpSide').value,
     hp_layouts:[...($('#hpCrop').checked ? ['crop'] : []), ...($('#hpStack').checked ? ['stack'] : [])] };
 }
 async function saveStyle(){
-  try { cfg = await post('/api/config', styleBody()); await refreshGeometry(); refresh(); }
+  const body = styleBody(); if(window._sendPos){ body.positions = cfg.positions; window._sendPos = false; }
+  try { cfg = await post('/api/config', body); await refreshGeometry(); refresh(); }
   catch(e){ toast('Style not saved: ' + e.message); }
 }
 async function refreshGeometry(){
@@ -908,7 +920,18 @@ const TITLE_PRESETS = [
   {n:'Pink', f:'Impact', c:'FF4FA3', o:'FFFFFF', i:true},
   {n:'Lime', f:'Impact', c:'A6FF3B', o:'102000', i:true},
 ];
+function brandPosBody(){
+  const layout = $('#layout')?.value || 'crop', bp = typeof cfg.brand_pos === 'object' && cfg.brand_pos ? {...cfg.brand_pos} : {crop:'bottom_right', stack:'under_title'};
+  bp[layout] = $('#bPos').value; return bp;
+}
+// picking a preset spot drops any dragged spot so the preset actually shows
+function clearDragged(key, layouts){
+  const pos = JSON.parse(JSON.stringify(cfg.positions || {}));
+  layouts.forEach(l => { if(pos[l]) delete pos[l][key]; }); return pos;
+}
 function setupStyle(){
+  $('#bPos').addEventListener('change', () => { cfg.positions = clearDragged('brand', [$('#layout')?.value || 'crop']); window._sendPos = true; });
+  $('#hpSide').addEventListener('change', () => { cfg.positions = clearDragged('hp', ['crop', 'stack']); window._sendPos = true; });
   $('#tPresets').innerHTML = TITLE_PRESETS.map((p, i) => `<button data-i="${i}" style="color:#${p.c};font-family:'${p.f}',Impact;font-style:${p.i ? 'italic' : 'normal'};-webkit-text-stroke:.6px #${p.o}">${p.n}</button>`).join('');
   $('#tPresets').querySelectorAll('button').forEach(b => b.onclick = () => {
     const p = TITLE_PRESETS[+b.dataset.i];

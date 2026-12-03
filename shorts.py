@@ -41,7 +41,8 @@ DEFAULTS = {
     "title_size": 150,
     "title_color": "D7261E",
     "title_outline": "FFFFFF",
-    "title_y": 70,
+    "title_y": 70,                  # stack: top of the title in the black bar
+    "title_y_crop": 470,            # full screen: below the hero bar and rift/souls HUD
     "title_italic": True,
     "positions": {"crop": {}, "stack": {}},   # dragged spots per layout: title [x,y top], brand [cx,cy], caption_x, hp [x,y]
     # stack layout
@@ -63,10 +64,10 @@ DEFAULTS = {
     "brand_text": "snairdl",
     "brand_logo": "brand_logo.png",
     "brand_size": 64,
-    "brand_pos": "under_title",
+    "brand_pos": {"crop": "bottom_right", "stack": "under_title"},
     "shop_detect": True,            # the shop moves the items panel up and covers the HP bar
     # in the shop the souls row moves up 32px and the item rows 40px (1080p), so each part is shifted on its own
-    "shop_split": 0.8704,           # screen height where the souls row ends and the item rows start
+    "shop_split": 0.8667,           # screen height in the gap between the souls row and the item rows (both views)
     "shop_top_dy": -0.0296,
     "shop_items_dy": -0.0370,
 }
@@ -352,12 +353,26 @@ def placed(cfg, layout):
     return ((cfg.get("positions") or {}).get(layout)) or {}
 
 
+def title_anchor(cfg, layout):
+    return placed(cfg, layout).get("title") or (540, cfg.get("title_y_crop", 470) if layout == "crop" else cfg["title_y"])
+
+
+BRAND_SPOTS = {"crop": ["bottom_right", "bottom_left", "top_left", "top_right", "under_title"],
+               "stack": ["under_title", "top_left", "top_right"]}
+
+
+def brand_spot(cfg, layout):
+    bp = cfg.get("brand_pos")
+    pos = bp.get(layout) if isinstance(bp, dict) else bp
+    return pos if pos in BRAND_SPOTS[layout] else BRAND_SPOTS[layout][0]
+
+
 def build_ass(cfg, caps, title, duration, layout):
     cy_cfg = cfg["caption_y"]
     cy = int(1920 * (cy_cfg.get(layout, 0.68) if isinstance(cy_cfg, dict) else cy_cfg))
     pl = placed(cfg, layout)
     cx = int(pl.get("caption_x", 540))
-    tx, ty = pl.get("title") or (540, cfg["title_y"])
+    tx, ty = title_anchor(cfg, layout)
     hl = ass_color(cfg["caption_highlight"])
     spk_colors = cfg.get("speaker_colors") or [cfg.get("caption_color", "FFFFFF")]
     lines = [
@@ -452,25 +467,24 @@ def brand_geometry(cfg, layout, title=""):
     if not cfg.get("brand_enabled") or not (text or logo):
         return None
     size = int(cfg.get("brand_size", 64))
-    pos = cfg.get("brand_pos") or "under_title"
-    pos = "bottom_left" if pos == "above_captions" else pos
+    pos = brand_spot(cfg, layout)
     if layout == "stack":
         top_y, bottom_y = int(cfg["game_panel_y"] - size / 2 - 16), int(cfg["game_panel_y"] + cfg["game_panel_h"] - size / 2 - 24)
     else:
-        top_y, bottom_y = int(1920 * 0.135), int(1920 * 0.875)
+        top_y, bottom_y = int(1920 * 0.215), int(1920 * 0.875)
     if pos.startswith("top_"):
         y = top_y
     elif pos.startswith("bottom_"):
         y = bottom_y
     else:
         n = title_lines(cfg, title)
-        ty = (placed(cfg, layout).get("title") or (540, cfg["title_y"]))[1]
+        ty = title_anchor(cfg, layout)[1]
         if n:
             y = int(ty + n * cfg["title_size"] * 1.05 + 24 + size / 2)
         elif layout == "stack":
             y = int(cfg["game_panel_y"] / 2)
         else:
-            y = int(1920 * 0.11)
+            y = top_y
     fs = int(size * 0.8)
     tw = int(len(text) * fs * 0.68) if text else 0
     lw = lh = 0
@@ -543,7 +557,7 @@ def layout_graph(cfg, layout, w, h, inp, shop=()):
         g.append(f"[t1][it]overlay={it['x']}:{it['y']}[t2]")
         last = "t2"
         if shop_items:
-            ys, dt, di = int(h * cfg.get("shop_split", 0.8704)), int(round(h * cfg.get("shop_top_dy", -0.0296))), \
+            ys, dt, di = int(h * cfg.get("shop_split", 0.8667)), int(round(h * cfg.get("shop_top_dy", -0.0296))), \
                 int(round(h * cfg.get("shop_items_dy", -0.037)))
             h1 = max(0, min(sh, ys - sy))
             if 0 < h1 < sh:
