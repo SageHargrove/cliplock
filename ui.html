@@ -152,6 +152,19 @@
   .spk { width:26px; height:26px; border-radius:50%; padding:0 !important; font-weight:700; color:#111; border:none; }
   #toast { position:fixed; bottom:16px; left:50%; transform:translateX(-50%); background:#24272c; border:1px solid var(--line); padding:9px 16px; border-radius:8px; display:none; z-index:20; }
   dialog { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:12px; width:min(820px, 95vw); max-height:92vh; }
+  #picker { width:min(1100px, 96vw); }
+  .pickwrap { display:flex; gap:14px; height:min(62vh, 620px); }
+  .picklist { flex:1 1 55%; overflow:auto; display:grid; grid-template-columns:repeat(auto-fill, minmax(170px, 1fr)); gap:10px; align-content:start; padding-right:4px; }
+  .pick { border:1px solid var(--line); border-radius:8px; overflow:hidden; cursor:pointer; position:relative; background:#111; }
+  .pick.on { border-color:var(--acc); box-shadow:0 0 0 1px var(--acc); }
+  .pick.view { outline:2px solid #5ce1e6; }
+  .pick img { width:100%; aspect-ratio:16/9; object-fit:cover; display:block; background:#000; }
+  .pick .meta { padding:5px 7px; font-size:12px; }
+  .pick .meta b { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-weight:600; }
+  .pick input { position:absolute; top:6px; left:6px; width:18px; height:18px; accent-color:var(--acc); }
+  .pick .len { position:absolute; top:6px; right:6px; background:rgba(0,0,0,.7); color:#fff; font-size:11.5px; padding:1px 5px; border-radius:4px; }
+  .pickprev { flex:1 1 45%; display:flex; flex-direction:column; gap:6px; }
+  .pickprev video { width:100%; aspect-ratio:16/9; background:#000; border-radius:8px; }
   dialog::backdrop { background:rgba(0,0,0,.6); }
   dialog h4 { margin:16px 0 8px; font-size:12.5px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); }
   #gridImg { width:100%; border-radius:8px; margin-top:8px; display:none; }
@@ -163,7 +176,7 @@
 <body>
 <header>
   <h1>clip<span>lock</span> <small id="ver" style="font-size:11px;color:var(--dim);font-weight:400"></small></h1>
-  <button class="primary" id="scanBtn">Scan clip folder</button>
+  <button class="primary" id="scanBtn">Pick clips</button>
   <input id="importPath" placeholder="or paste a video/folder path" style="width:240px">
   <button id="importBtn">Add</button>
   <label class="drop" id="drop">drop videos here <input type="file" id="fileIn" accept="video/*" multiple hidden></label>
@@ -178,6 +191,20 @@
 </div>
 
 
+
+<dialog id="picker">
+  <h2 style="margin:0 0 4px">Pick clips</h2>
+  <div class="dim" style="margin-bottom:10px">New clips in your clip folder, newest first. Click one to watch it, tick the ones worth a short, then add them. Hidden clips stop showing up here.</div>
+  <div class="pickwrap">
+    <div class="picklist" id="pickList"></div>
+    <div class="pickprev"><video id="pickVid" controls playsinline></video><div class="dim" id="pickName"></div></div>
+  </div>
+  <div class="actions" style="margin-top:12px">
+    <label style="width:auto"><input type="checkbox" id="pickAll"> Select all</label>
+    <div class="spacer" style="flex:1"></div>
+    <button id="pickHide" title="Don't show the ticked clips here again">Hide ticked</button>
+    <button id="pickClose">Close</button><button class="primary" id="pickAdd">Add 0 clips</button></div>
+</dialog>
 
 <dialog id="settings">
   <h2 style="margin:0 0 6px">Settings</h2>
@@ -223,7 +250,7 @@ function markDirty(kind){ dirty = true; record(kind); updateStatus(); if($('#und
 // ---------- global state ----------
 async function refresh(){
   S = await api('/api/state'); cfg = S.config; $('#ver').textContent = S.version || '';
-  $('#scanBtn').textContent = S.inbox_pending ? `Scan clip folder (${S.inbox_pending} new)` : 'Scan clip folder';
+  $('#scanBtn').textContent = S.inbox_pending ? `Pick clips (${S.inbox_pending} new)` : 'Pick clips';
   const active = S.jobs.filter(j => j.status==='running' || j.status==='queued');
   const last = S.jobs[S.jobs.length-1];
   $('#jobs').innerHTML = active.length ? `<b>${active[0].kind}</b> ${esc(active[0].name)} ${active[0].msg ? '· '+esc(active[0].msg) : ''}${active.length>1 ? ` (+${active.length-1} queued)` : ''}`
@@ -253,7 +280,46 @@ function renderList(){
 }
 
 // ---------- adding clips ----------
-$('#scanBtn').onclick = async () => { try { const r = await post('/api/scan'); toast(r.queued ? `Transcribing ${r.queued} clip(s)...` : 'No new clips in the folder'); refresh(); } catch(e){ toast(e.message); if(/Settings/.test(e.message)) openSettings(); } };
+// ---------- pick clips from the clip folder ----------
+let pickItems = [], picked = new Set();
+function pickCount(){ $('#pickAdd').textContent = `Add ${picked.size} clip${picked.size === 1 ? '' : 's'}`; $('#pickAdd').disabled = !picked.size; $('#pickHide').disabled = !picked.size; }
+function viewPick(i){
+  const it = pickItems[i]; if(!it) return;
+  document.querySelectorAll('.pick').forEach((el, j) => el.classList.toggle('view', j === i));
+  $('#pickVid').src = '/media/inbox?path=' + encodeURIComponent(it.path); $('#pickVid').play().catch(()=>{});
+  $('#pickName').textContent = `${it.name} · ${new Date(it.mtime * 1000).toLocaleString()}`;
+}
+async function openPicker(){
+  try { pickItems = await api('/api/inbox'); }
+  catch(e){ toast(e.message); if(/Settings/.test(e.message)) openSettings(); return; }
+  picked = new Set(); $('#pickAll').checked = false;
+  const len = d => d == null ? '' : `${Math.floor(d / 60)}:${String(Math.round(d % 60)).padStart(2, '0')}`;
+  $('#pickList').innerHTML = pickItems.length ? pickItems.map((it, i) => `<div class="pick" data-i="${i}">
+      <img loading="lazy" src="/media/inbox-thumb?path=${encodeURIComponent(it.path)}" alt="">
+      <input type="checkbox" data-i="${i}"><span class="len">${len(it.duration)}</span>
+      <div class="meta"><b title="${it.name.replace(/"/g,'&quot;')}">${it.name.replace(/</g,'&lt;')}</b><span class="dim">${new Date(it.mtime * 1000).toLocaleDateString()}</span></div></div>`).join('')
+    : '<div class="dim">No new clips in your clip folder.</div>';
+  $('#pickList').querySelectorAll('.pick').forEach(el => el.onclick = e => {
+    const i = +el.dataset.i;
+    if(e.target.tagName === 'INPUT'){ e.target.checked ? picked.add(i) : picked.delete(i); el.classList.toggle('on', e.target.checked); pickCount(); return; }
+    viewPick(i);
+  });
+  $('#pickVid').removeAttribute('src'); $('#pickName').textContent = pickItems.length ? 'Click a clip to watch it' : '';
+  pickCount(); $('#picker').showModal();
+}
+$('#pickAll').onchange = e => { document.querySelectorAll('.pick').forEach((el, i) => { el.classList.toggle('on', e.target.checked); el.querySelector('input').checked = e.target.checked; e.target.checked ? picked.add(i) : picked.delete(i); }); pickCount(); };
+const closePicker = () => { $('#pickVid').pause(); $('#pickVid').removeAttribute('src'); $('#picker').close(); };
+$('#pickClose').onclick = closePicker;
+$('#picker').addEventListener('cancel', () => { $('#pickVid').pause(); });
+$('#pickAdd').onclick = async () => {
+  const paths = [...picked].map(i => pickItems[i].path);
+  try { const r = await post('/api/scan', {paths}); toast(`Transcribing ${r.queued} clip(s)...`); closePicker(); refresh(); } catch(e){ toast(e.message); }
+};
+$('#pickHide').onclick = async () => {
+  const hide = [...picked].map(i => pickItems[i].path);
+  try { await post('/api/scan', {paths:[], hide}); toast(`Hid ${hide.length} clip(s)`); await openPicker(); refresh(); } catch(e){ toast(e.message); }
+};
+$('#scanBtn').onclick = openPicker;
 $('#importBtn').onclick = async () => { const p=$('#importPath').value.trim(); if(!p) return; try { const r = await post('/api/import', {path:p}); toast(`Transcribing ${r.queued} clip(s)...`); $('#importPath').value=''; refresh(); } catch(e){ toast(e.message); } };
 async function uploadFiles(files){ const fd = new FormData(); [...files].forEach(f => fd.append('files', f)); toast('Copying...'); try { const r = await api('/api/upload', {method:'POST', body:fd}); toast(`Transcribing ${r.queued} clip(s)...`); refresh(); } catch(e){ toast(e.message); } }
 $('#fileIn').onchange = e => uploadFiles(e.target.files);

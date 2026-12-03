@@ -17,7 +17,7 @@ Every launch checks this repo. If `VERSION` here is newer than yours, it downloa
 
 ## Adding clips
 
-Hit **Scan clip folder** (new Statlocker clips), paste a path and hit **Add**, or drag videos onto the window. Each clip is transcribed in the background, and the top bar shows progress.
+Hit **Pick clips** (choose which new Statlocker clips to add, with a preview), paste a path and hit **Add**, or drag videos onto the window. Each clip is transcribed in the background, and the top bar shows progress.
 
 ## Editing a clip
 

@@ -94,7 +94,7 @@ def state():
     pending = 0
     if c["inbox"] and Path(c["inbox"]).exists():
         done = set(names)
-        pending = sum(1 for f in shorts.find_clips(c, [c["inbox"]]) if shorts.slug(f) not in done)
+        pending = len(inbox_new(c, done))
     return jsonify({"config": c, "clips": clips, "jobs": jobs[-12:], "busy": sorted(busy_names()),
                     "inbox_pending": pending, "base": str(shorts.BASE), "version": VERSION})
 
@@ -106,13 +106,77 @@ def queue_prep(c, path, redo=False):
     return add_job("transcribe", name, lambda j: shorts.prep_one(c, path, redo, log=lambda m: j.update(msg=m)))
 
 
+def inbox_new(c, have=None):
+    """Clips in the clip folder that haven't been added yet and weren't hidden, newest first."""
+    if have is None:
+        have = {p.name for p in Path(c["work_dir"]).iterdir()}
+    hidden = set(c.get("inbox_hidden") or [])
+    files = [f for f in shorts.find_clips(c, [c["inbox"]]) if shorts.slug(f) not in have and f.name not in hidden]
+    return sorted(files, key=lambda f: f.stat().st_mtime, reverse=True)
+
+
+def in_inbox(c, raw):
+    try:
+        f = Path(raw).resolve()
+        f.relative_to(Path(c["inbox"]).resolve())
+        return f if f.is_file() else None
+    except (ValueError, OSError):
+        return None
+
+
+@app.get("/api/inbox")
+def inbox_list():
+    c = cfg()
+    if not c["inbox"] or not Path(c["inbox"]).exists():
+        return jsonify({"error": "Set your Statlocker clip folder in Settings first."}), 400
+    out = []
+    for f in inbox_new(c):
+        st = f.stat()
+        out.append({"path": str(f), "name": f.stem, "mtime": st.st_mtime, "size": st.st_size,
+                    "duration": shorts.clip_length(c, f)})
+    return jsonify(out)
+
+
+@app.get("/media/inbox")
+def media_inbox():
+    f = in_inbox(cfg(), request.args.get("path", ""))
+    if not f:
+        abort(404)
+    return send_file(f, conditional=True, max_age=0)
+
+
+@app.get("/media/inbox-thumb")
+def media_inbox_thumb():
+    c = cfg()
+    f = in_inbox(c, request.args.get("path", ""))
+    if not f:
+        abort(404)
+    d = Path(c["work_dir"]) / "_thumbs"     # inside the work folder: gitignored and kept by updates
+    d.mkdir(exist_ok=True)
+    st = f.stat()
+    out = d / f"{shorts.slug(f)}_{int(st.st_mtime)}.jpg"
+    if not out.exists():
+        n = shorts.clip_length(c, f) or 4
+        subprocess.run([c["ffmpeg"], "-v", "error", "-y", "-ss", f"{n * 0.4:.2f}", "-i", str(f), "-frames:v", "1",
+                        "-vf", "scale=320:-2", "-q:v", "5", str(out)], **shorts.NOWIN)
+    if not out.exists():
+        abort(404)
+    return send_file(out, max_age=86400)
+
+
 @app.post("/api/scan")
 def scan():
+    """Add the picked clips (or every new one if none are given); optionally hide some so they stop showing up."""
     c = cfg()
     if not c["inbox"]:
         return jsonify({"error": "Set your Statlocker clip folder in Settings first."}), 400
-    have = {p.name for p in Path(c["work_dir"]).iterdir()}
-    new = [f for f in shorts.find_clips(c, [c["inbox"]]) if shorts.slug(f) not in have]
+    b = request.get_json(silent=True) or {}
+    if b.get("hide"):
+        shorts.save_cfg({"inbox_hidden": sorted(set(c.get("inbox_hidden") or []) | {Path(p).name for p in b["hide"]})})
+    if "paths" in b:
+        new = [f for f in (in_inbox(c, p) for p in b["paths"]) if f]
+    else:
+        new = inbox_new(c)
     for f in new:
         queue_prep(c, f)
     return jsonify({"queued": len(new)})
