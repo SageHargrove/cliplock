@@ -692,32 +692,49 @@ def find_sinners(cfg, src, log=print):
 
 
 def sinner_hits(cfg, src, a, b):
-    """Inside a stretch at the machine, find the first and last hit. Each hit flashes bright green just above the
-    middle of the screen (the machine), and the last one pays out with the biggest flash. The suggested cut keeps
-    the first hit landing, then jumps to right before the last, so one punch seems to finish it.
-    None if there are no clear hits (walked past it, or a green fight that only looked like one)."""
+    """Inside a stretch at the machine, find the first and last hit. Every punch lights the room up warm gold for
+    ~0.3 s, and hits come at a steady ~1.5 s rhythm, so the longest chain of evenly spaced warm flashes is the
+    machine being hit. The suggested cut keeps the first punch landing (onset + 0.3 s) and jumps to just after the
+    last punch lands (onset + 0.2 s, as the sign comes up), so one punch seems to finish it.
+    None if there's no chain (walked past it, or a green fight that only looked like one)."""
     import numpy as np
-    lo = max(0.0, a - 2)
-    p = subprocess.run([cfg["ffmpeg"], "-v", "error", "-ss", f"{lo:.2f}", "-t", f"{b - lo + 3:.2f}", "-i", str(src),
-                        "-an", "-vf", "fps=4,scale=192:108", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+    lo = max(0.0, a - 6)
+    fps = 10
+    p = subprocess.run([cfg["ffmpeg"], "-v", "error", "-ss", f"{lo:.2f}", "-t", f"{b - lo + 6:.2f}", "-i", str(src),
+                        "-an", "-vf", f"fps={fps},scale=192:108", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
                        capture_output=True, **NOWIN)
     fr = np.frombuffer(p.stdout, np.uint8)
     n = fr.size // (108 * 192 * 3)
-    if n < 8:
+    if n < 20:
         return None
-    x = fr[:n * 108 * 192 * 3].reshape(n, 108, 192, 3)[:, 10:45, 40:150].astype(np.int16)
+    x = fr[:n * 108 * 192 * 3].reshape(n, 108, 192, 3)[:, 10:70, 30:160].astype(np.int16)
     r, g, bl = x[..., 0], x[..., 1], x[..., 2]
-    top = ((g > 170) & (g - r > 60) & (bl > 90)).sum((1, 2)).astype(float)
-    base = max(6.0, float(np.median(top)))
-    hits = np.where((top >= 25) & (top >= 2.5 * base))[0]
-    if len(hits) < 3:
+    warm = ((r > 110) & (r - bl > 50) & (g > 60)).mean((1, 2)) * 100
+    lum = x.mean((1, 2, 3))
+    onsets = []
+    for i in range(1, n):
+        prev = np.median(warm[max(0, i - 10):i])
+        # a punch flash comes out of the dim ritual room; a bright scene (the payout sign close-up, leaving) isn't one
+        if warm[i] >= max(12, 1.9 * prev) and warm[i - 1] < max(12, 1.9 * prev) and lum[i - 1] < 48 \
+                and (not onsets or i - onsets[-1] > 6):
+            onsets.append(i)
+    best = []
+    for k in range(len(onsets)):          # longest chain with 1.0 to 2.7 s between punches
+        chain = [onsets[k]]
+        for j in onsets[k + 1:]:
+            gap = (j - chain[-1]) / fps
+            if 1.0 <= gap <= 2.7:
+                chain.append(j)
+            elif gap > 2.7:
+                break
+        if len(chain) > len(best):
+            best = chain
+    if len(best) < 3:
         return None
-    t = lambda i: lo + i / 4
-    first = t(hits[0])
-    last = t(hits[int(np.argmax(top[hits]))]) if top[hits].max() >= 2 * np.sort(top[hits])[-2] else t(hits[-1])
-    if last - first < 1.5:
-        return None
-    return [round(first + 0.35, 2), round(last - 0.15, 2)]
+    t = lambda i: lo + i / fps
+    if os.environ.get("CLIPLOCK_DEBUG"):
+        print("onsets", [round(t(i), 1) for i in onsets], "chain", [round(t(i), 1) for i in best])
+    return [round(t(best[0]) + 0.3, 2), round(t(best[-1]) + 0.2, 2)]
 
 
 def prep_game(cfg, src, s, e, n, log=print):

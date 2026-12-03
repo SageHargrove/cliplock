@@ -122,6 +122,8 @@
   .handle { position:absolute; top:22px; bottom:8px; width:14px; margin-left:-7px; cursor:ew-resize; z-index:2; }
   .handle::after { content:""; position:absolute; left:6px; top:6px; bottom:6px; width:2px; background:#cfd3d8; border-radius:2px; }
   .handle:hover::after { background:var(--acc); width:3px; }
+  .handle.active::after { background:var(--acc); width:3px; box-shadow:0 0 0 2px rgba(240,200,90,.35); }
+  .handle.active::before { content:attr(data-t); position:absolute; top:-18px; left:50%; transform:translateX(-50%); background:var(--acc); color:#111; font:600 11px system-ui; padding:1px 5px; border-radius:4px; white-space:nowrap; }
   .ph { position:absolute; top:0; bottom:0; width:2px; background:var(--acc); z-index:3; pointer-events:none; }
   .ph::before { content:""; position:absolute; top:-1px; left:-5px; border:6px solid transparent; border-top-color:var(--acc); }
   .ghost { position:absolute; top:20px; bottom:0; width:1px; background:rgba(255,255,255,.5); z-index:3; pointer-events:none; display:none; }
@@ -745,7 +747,14 @@ function updateOverlay(){
 }
 
 // ---------- timeline ----------
-let tool = 'select', zoom = 1, snap = true, sel = new Set([0]);
+let tool = 'select', zoom = 1, snap = true, sel = new Set([0]), activeEdge = null;
+const edgeLabel = t => { const m = Math.floor(t / 60); return (m ? m + ':' + String((t % 60).toFixed(2)).padStart(5, '0') : t.toFixed(2) + 's'); };
+// a clicked cut edge moves with the arrow keys: 0.1 s, or one frame (1/60 s) with Shift. Esc lets go of it.
+function nudgeEdge(d){
+  const i = activeEdge, L = segs[i], R = segs[i + 1]; if(!L || !R) return false;
+  const nt = Math.max(L.s + 0.05, Math.min(R.e - 0.05, L.e + d));
+  L.e = R.s = +nt.toFixed(3); seek(nt); markDirty('nudge'); renderTimeline(); return true;
+}
 const selected = () => [...sel].sort((a, b) => a - b).map(i => segs[i]).filter(Boolean);
 function setTool(t){ tool = t; $('#toolSel')?.classList.toggle('on', t === 'select'); $('#toolSplit')?.classList.toggle('on', t === 'split'); $('#tl')?.classList.toggle('splitmode', t === 'split'); }
 function setZoom(z){ const maxZ = Math.max(40, cur.duration * 40 / ($('#tlscroll')?.clientWidth || 1000)); zoom = Math.max(1, Math.min(maxZ, z)); $('#tl').style.width = (zoom * 100) + '%'; renderTimeline(); followPlayhead(true); }
@@ -770,7 +779,8 @@ function setupTimeline(){
   tl.addEventListener('pointerdown', e => {
     tl.setPointerCapture(e.pointerId);
     const h = e.target.closest('.handle');
-    if(h){ drag = {type:'handle', i:+h.dataset.i}; return; }
+    if(h){ drag = {type:'handle', i:+h.dataset.i}; activeEdge = +h.dataset.i; renderTimeline(); return; }
+    if(activeEdge != null){ activeEdge = null; }
     const t = tAt(e);
     if(tool === 'split'){ const st = snapT(t); seek(st); splitAt(st, true); drag = null; return; }
     drag = {type:'scrub'}; seek(t);
@@ -807,7 +817,8 @@ function renderTimeline(){
   html += segs.map((g, i) => `<div class="seg ${g.keep ? '' : 'cut'} ${sel.has(i) ? 'sel' : ''}" style="left:${pct(g.s)};width:calc(${pct(g.e-g.s)} - 2px)">
       <span class="lab">${g.keep ? '' : 'removed · '}${(g.e-g.s).toFixed(1)}s${g.keep && Math.abs((g.vol??1)-1) > 0.01 ? ` · vol ${Math.round(g.vol*100)}%` : ''}</span>
       ${g.keep ? `<div class="volbar" style="height:${Math.min(100, (g.vol??1)/3*100)}%"></div>` : ''}</div>`).join('');
-  html += segs.slice(0, -1).map((g, i) => `<div class="handle" data-i="${i}" title="drag to move this cut" style="left:${pct(g.e)}"></div>`).join('');
+  if(activeEdge != null && activeEdge >= segs.length - 1) activeEdge = null;
+  html += segs.slice(0, -1).map((g, i) => `<div class="handle${i === activeEdge ? ' active' : ''}" data-i="${i}" data-t="${edgeLabel(g.e)}" title="drag to move this cut, or click it and use ← → (Shift = one frame)" style="left:${pct(g.e)}"></div>`).join('');
   if(cur.shop && cur.shop.length)
     html += `<div class="shopmarks">${cur.shop.map(([a, b]) => `<i style="left:${pct(a)};width:${pct(b-a)}" title="shop open: HP bar hidden, items read from higher up"></i>`).join('')}</div>`;
   html += `<div class="capmarks">${caps.filter(c => c.on !== false).map(c => `<i style="left:${pct(c.s)};width:${pct(Math.max(0.05, c.e-c.s))}"></i>`).join('')}</div>`;
@@ -983,7 +994,9 @@ function suggestHtml(pct){
 function bindSuggest(){
   document.querySelectorAll('.sugg').forEach(el => {
     el.addEventListener('pointerdown', e => e.stopPropagation());
-    el.onclick = e => { e.stopPropagation(); const i = +el.dataset.si, [a, b] = cur.suggest[i]; cutRange(a, b); dropSuggest(i); markDirty(); renderTimeline(); };
+    el.onclick = e => { e.stopPropagation(); const i = +el.dataset.si, [a, b] = cur.suggest[i]; cutRange(a, b); dropSuggest(i);
+      const k = segs.findIndex(g => Math.abs(g.e - a) < 0.06); activeEdge = k >= 0 ? k : null; seek(Math.max(0, a - 1.5));   // ready to fine-tune with ← →
+      markDirty(); renderTimeline(); };
     el.oncontextmenu = e => { e.preventDefault(); e.stopPropagation(); dropSuggest(+el.dataset.si); markDirty(); renderTimeline(); };
   });
   const bar = $('#suggBar'); if(!bar) return;
@@ -1208,6 +1221,8 @@ document.addEventListener('keydown', e => {
   else if(k === 'm'){ mergeSel(); }
   else if(k === 'z' && e.shiftKey){ setZoom(1); }
   else if(e.key === 'Delete' || e.key === 'Backspace'){ e.preventDefault(); toggleCut(); }
+  else if((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && activeEdge != null){ e.preventDefault(); nudgeEdge((e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 1 / 60 : 0.1)); }
+  else if(e.key === 'Escape' && activeEdge != null){ activeEdge = null; renderTimeline(); }
   else if(e.key === 'ArrowLeft'){ e.preventDefault(); seek($('#vid').currentTime - (e.shiftKey ? 0.1 : 1)); }
   else if(e.key === 'ArrowRight'){ e.preventDefault(); seek($('#vid').currentTime + (e.shiftKey ? 0.1 : 1)); }
   else if(e.key === 'ArrowUp'){ e.preventDefault(); jumpCut(-1); }
