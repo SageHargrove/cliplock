@@ -160,7 +160,11 @@ def get_clip(name):
     info.update(captions=shorts.read_captions(p), segments=shorts.segments_of(meta, dur), duration=dur,
                 width=w, height=h, has_audio=has_audio, stack=shorts.stack_geometry(c, w, h),
                 hp={lay: shorts.hp_geometry(c, lay, w, h) for lay in ("crop", "stack")},
-                brand={lay: shorts.brand_geometry(c, lay, meta.get("title", "")) for lay in ("crop", "stack")})
+                brand={lay: shorts.brand_geometry(c, lay, meta.get("title", "")) for lay in ("crop", "stack")},
+                shop=shorts.read_shop(p))
+    if info["shop"] is None and name not in busy_names():
+        src = meta["source"]
+        add_job("shop check", name, lambda j: shorts.ensure_shop(c, p, src))
     return jsonify(info)
 
 
@@ -262,7 +266,7 @@ def set_config():
     allowed = {"inbox", "layout", "whisper_model", "max_words", "caption_upper", "caption_font", "caption_size",
                "speaker_colors", "caption_highlight", "caption_outline", "caption_outline_w", "caption_y",
                "title_font", "title_size", "title_color", "title_outline", "stack_bg", "items_rect", "items_fit", "hp_rect", "hp_height", "hp_layouts",
-               "brand_enabled", "brand_text", "brand_size", "brand_pos", "hp_side"}
+               "brand_enabled", "brand_text", "brand_size", "brand_pos", "hp_side", "shop_detect"}
     shorts.save_cfg({k: v for k, v in b.items() if k in allowed})
     return jsonify(cfg())
 

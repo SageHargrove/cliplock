@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 DEFAULTS = {
@@ -60,10 +61,14 @@ DEFAULTS = {
     "brand_text": "snairdl",
     "brand_logo": "brand_logo.png",
     "brand_size": 64,
-    "brand_pos": "under_title",       # under_title | above_captions
+    "brand_pos": "under_title",
+    "shop_detect": True,            # the shop moves the items panel up and covers the HP bar
+    "shop_items_dy": -0.036,       # how far the items panel moves in the shop (fraction of screen height)       # under_title | above_captions
 }
 
 VIDEO_EXT = {".mp4", ".mkv", ".mov", ".webm"}
+MAX_CLIP_LEN = 91          # longer files in the clip folder are full recordings, not clips; folder scans skip them
+_len_cache = {}
 # keep ffmpeg/ffprobe from flashing console windows when the app runs without a console (pythonw)
 NOWIN = {"creationflags": 0x08000000} if sys.platform.startswith("win") else {}
 BASE = Path(__file__).resolve().parent
@@ -158,6 +163,76 @@ def remap_captions(caps, ks):
         a, b = map_time(pieces[0][0], ks), map_time(pieces[-1][1], ks)
         if a is not None and b is not None and b > a:
             out.append({**c, "s": a, "e": b})
+    return out
+
+
+# ---------- shop screens ----------
+# The "ESC BACK" hint in the bottom-left only shows while the shop is open. Matching that small patch against a
+# reference finds shop time ranges reliably (about 1.0 in the shop vs under 0.25 in normal gameplay).
+SHOP_REGION = (0.005, 0.955, 0.065, 0.04)
+SHOP_TPL = "ERERERARERERERAQEBAQEBAQEBAQEBAQERERERERERERERERERERERERERERERERERERERERERERERERERERERAQEBAQEBAQEBEREBAQEBAQEBAQEBAQEREREBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQDwwNDg0NDg4ODg4ODg4ODQ0ODg4ODxAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBksLigrLS0sLCwsLCwsLCwsLSwsLicSEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEA8PDxAQEBAQEBE9U1FQUVJUVFJSUlFRUVFSUlJSUVJRMQ8QERAPDA0NDAwPEBAODAwODxAPDQ0NDQ8PDQ0PEA0LDhAQEBAQEBERR1BOT1FSU1RSUVFQUE9PUlJRUE9OUDoQEQ8RKC8wMi8oFg4OHy8sFg4PFCo6OywUFCsvFBIrLRkQEBAQEBAQD0ZPTkszLDAvQEAvLzVLTzcqMEFRUVI5DxEPEUZbS0NSXT4QEUReXzgME0JdUEFRSCVWWyQ8XDwUEBAQEBEREA9GT09JFyE3N0ccGz4uQDUTOUErSVFTOQ4QDxFHW0U7TlkuCiVXQFZUEypbVyEJFTAnVVlOXkcRDxEREREQEBAPRlBQShkiO0JPOSokHzQhFU1SQ0pQUzkNDw8QR1xCMUBYOhVHW1FVXTMsX1UfCRcuJVRbVFZaMRARERAQEBAQEEZQT0gaGy0sOjIwNBkrPhcpLStNUVI5Dw8PEUZfSz1JXkcsXUAsMlpWI0VgSz5NTCRWXSMeVl0uEREQEBAQEBBHUE9NREA/PkhQQztCTlJGPUFPUVBQORAQDxItOjo7OjEWKTkYDA4sOh8UM0RCNBUVNTcWDSY8MREQEBAQEBAQSVFQUFFRUlNST1BSU1FQUVJTUVBQUjsPDxIPDAwLCwwMDg4NDxAQDQwODwwQDw4NDwwLEA8NDQ4PEBAQEBARETNKS0pNTUxMS0tMTU1LTExNTEtLTEopDg8QDw8QEBAQDw8QDw8QEBAQEBEQEBAQDw8QDxEQDxAPEBAQEBAQERAQGBoZGRgZGhkZGRkZGRgZGRgZGBcWDw8PERERERERERAQDw8PEBAQDxAQEA8PDw8QEBAREBAQEBAQEBAQEBAPDw4ODw8ODg8ODg4PDg4ODg4ODg4ODg8PEBAQEhEREREREREQEBAQDw8PDw8QEBAQEBAQEBAQEBAQEBAQEREREBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBEREREQEBAQEBARERERERAQEBAQEBAQEBAQEA=="
+
+
+def detect_shop(cfg, src, fps=4):
+    try:
+        import base64
+        import numpy as np
+    except ImportError:
+        return []
+    x, y, w, h = SHOP_REGION
+    vf = f"fps={fps},crop=iw*{w}:ih*{h}:iw*{x}:ih*{y},scale=64:16,format=gray"
+    r = subprocess.run([cfg["ffmpeg"], "-v", "error", "-i", str(src), "-vf", vf, "-f", "rawvideo", "-"],
+                       capture_output=True, **NOWIN)
+    frames = np.frombuffer(r.stdout, np.uint8)
+    if not frames.size:
+        return []
+    frames = frames[:frames.size // 1024 * 1024].reshape(-1, 16, 64).astype(np.float32)
+    t = np.frombuffer(base64.b64decode(SHOP_TPL), np.uint8).reshape(16, 64).astype(np.float32)
+    t -= t.mean()
+    f = frames - frames.mean(axis=(1, 2), keepdims=True)
+    score = (f * t).sum(axis=(1, 2)) / (np.sqrt((f * f).sum(axis=(1, 2)) * (t * t).sum()) + 1e-6)
+    hit = score > 0.75
+    runs, i = [], 0
+    while i < len(hit):
+        if hit[i]:
+            j = i
+            while j + 1 < len(hit) and hit[j + 1]:
+                j += 1
+            if j > i:   # at least 2 samples, ignores single-frame flickers
+                runs.append([i / fps - 0.15, (j + 1) / fps + 0.1])
+            i = j + 1
+        else:
+            i += 1
+    merged = []
+    for a, b in runs:
+        if merged and a - merged[-1][1] < 0.5:
+            merged[-1][1] = b
+        else:
+            merged.append([a, b])
+    return [[round(max(0.0, a), 2), round(b, 2)] for a, b in merged]
+
+
+def read_shop(wd):
+    p = Path(wd) / "shop.json"
+    return json.loads(p.read_text()) if p.exists() else None
+
+
+def ensure_shop(cfg, wd, src):
+    found = read_shop(wd)
+    if found is None:
+        found = detect_shop(cfg, src)
+        (Path(wd) / "shop.json").write_text(json.dumps(found))
+    return found if cfg.get("shop_detect", True) else []
+
+
+def remap_ranges(ranges, ks):
+    """Source-time ranges -> output-time pieces, split wherever a cut falls inside them."""
+    out = []
+    for a, b in ranges:
+        for g in ks:
+            lo, hi = max(a, g["s"]), min(b, g["e"])
+            if hi > lo:
+                out.append((map_time(lo, ks), map_time(hi, ks)))
     return out
 
 
@@ -409,8 +484,11 @@ def hp_geometry(cfg, layout, w, h):
     return {"x": x, "y": y, "w": ow, "h": oh, "src": src}
 
 
-def layout_graph(cfg, layout, w, h, inp):
+def layout_graph(cfg, layout, w, h, inp, shop=()):
+    """shop: output-time (start, end) pairs where the shop is open: HP bar hidden, items read from higher up."""
     hp = hp_geometry(cfg, layout, w, h)
+    in_shop = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in shop)
+    hp_on = f":enable='not({in_shop})'" if in_shop else ""
     hp_chain = []
     if hp:
         sx, sy, sw, sh = hp["src"]
@@ -419,9 +497,10 @@ def layout_graph(cfg, layout, w, h, inp):
         if not hp:
             return [f"[{inp}]crop=ih*9/16:ih,scale=1080:1920,setsar=1[pre]"]
         return [f"[{inp}]split=2[lb][lh]", "[lb]crop=ih*9/16:ih,scale=1080:1920,setsar=1[base]"] + hp_chain + \
-               [f"[base][hpv]overlay={hp['x']}:{hp['y']}[o]", "[o]null[pre]"]
+               [f"[base][hpv]overlay={hp['x']}:{hp['y']}{hp_on}[o]", "[o]null[pre]"]
     geo = stack_geometry(cfg, w, h)
-    g = [f"[{inp}]split={4 if hp else 3}[la][lb][lc]{'[lh]' if hp else ''}"]
+    shop_items = bool(in_shop and geo["items"])
+    g = [f"[{inp}]split={3 + bool(hp) + shop_items}[la][lb][lc]{'[lh]' if hp else ''}{'[ls]' if shop_items else ''}"]
     if cfg.get("stack_bg") == "blur":
         g.append("[la]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=30:3,"
                  "eq=brightness=-0.28,setsar=1[bg]")
@@ -437,11 +516,16 @@ def layout_graph(cfg, layout, w, h, inp):
         g.append(f"[lc]crop={sw}:{sh}:{sx}:{sy},scale={it['w']}:{it['h']},setsar=1[it]")
         g.append(f"[t1][it]overlay={it['x']}:{it['y']}[t2]")
         last = "t2"
+        if shop_items:
+            sy2 = max(0, min(h - sh, sy + int(h * cfg.get("shop_items_dy", -0.036))))
+            g.append(f"[ls]crop={sw}:{sh}:{sx}:{sy2},scale={it['w']}:{it['h']},setsar=1[its]")
+            g.append(f"[t2][its]overlay={it['x']}:{it['y']}:enable='{in_shop}'[t2s]")
+            last = "t2s"
     else:
         g.append("[lc]nullsink")
     if hp:
         g += hp_chain
-        g.append(f"[{last}][hpv]overlay={hp['x']}:{hp['y']}[t3]")
+        g.append(f"[{last}][hpv]overlay={hp['x']}:{hp['y']}{hp_on}[t3]")
         last = "t3"
     g.append(f"[{last}]null[pre]")
     return g
@@ -455,8 +539,8 @@ def stamp(wd, cfg=None):
     meta = load_meta(wd)
     meta.pop("rendered", None)
     style = {k: (cfg or load_cfg()).get(k) for k in DEFAULTS if k.startswith(("caption", "title", "speaker", "stack",
-                                                                               "items", "game", "hp", "brand"))}
-    blob = json.dumps([read_captions(wd), meta, style], sort_keys=True).encode()
+                                                                               "items", "game", "hp", "brand", "shop"))}
+    blob = json.dumps([read_captions(wd), meta, style, read_shop(wd)], sort_keys=True).encode()
     return hashlib.sha1(blob).hexdigest()
 
 
@@ -486,7 +570,8 @@ def render(cfg, name, log=print):
         g.append("[ac0]loudnorm=I=-14:TP=-1.5:LRA=11[ac]" if meta.get("normalize") else "[ac0]anull[ac]")
     else:
         g.append("".join(f"[v{i}]" for i in range(len(ks))) + f"concat=n={len(ks)}:v=1:a=0[vc]")
-    g += layout_graph(cfg, layout, w, h, "vc")
+    shop = remap_ranges(ensure_shop(cfg, wd, src), ks)
+    g += layout_graph(cfg, layout, w, h, "vc", shop)
     inputs = ["-i", str(src.resolve())]
     bg = brand_geometry(cfg, layout, meta.get("title", ""))
     if bg and bg["logo"]:
@@ -529,6 +614,28 @@ def grid_frame(cfg, src, out, at=None):
 
 # ---------- prep ----------
 
+def clip_length(cfg, f):
+    st = f.stat()
+    key = (str(f), st.st_mtime, st.st_size)
+    if key not in _len_cache:
+        try:
+            _len_cache[key] = probe(cfg, f)[2]
+        except Exception:
+            _len_cache[key] = None    # unreadable, e.g. a recording that's still being written
+    return _len_cache[key]
+
+
+def is_clip(cfg, f):
+    """Folder scans: skip files still being written and anything long enough to be a full recording."""
+    try:
+        if time.time() - f.stat().st_mtime < 15:
+            return False
+    except OSError:
+        return False
+    n = clip_length(cfg, f)
+    return n is not None and n <= MAX_CLIP_LEN
+
+
 def find_clips(cfg, paths):
     if not paths:
         if not cfg["inbox"]:
@@ -538,7 +645,7 @@ def find_clips(cfg, paths):
     for p in paths:
         p = Path(os.path.expandvars(os.path.expanduser(str(p))))
         if p.is_dir():
-            files += [f for f in sorted(p.rglob("*")) if f.suffix.lower() in VIDEO_EXT]
+            files += [f for f in sorted(p.rglob("*")) if f.suffix.lower() in VIDEO_EXT and is_clip(cfg, f)]
         elif p.exists():
             files.append(p)
         else:
@@ -560,6 +667,8 @@ def prep_one(cfg, clip, redo=False, log=print):
     meta.setdefault("title", "")
     meta.setdefault("layout", cfg["layout"])
     save_meta(wd, meta)
+    log(f"checking {clip.name} for shop screens")
+    (wd / "shop.json").write_text(json.dumps(detect_shop(cfg, clip)))
     return name, True
 
 

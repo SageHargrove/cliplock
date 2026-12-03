@@ -90,6 +90,28 @@
   .ph { position:absolute; top:0; bottom:0; width:2px; background:var(--acc); z-index:3; pointer-events:none; }
   .ph::before { content:""; position:absolute; top:-1px; left:-5px; border:6px solid transparent; border-top-color:var(--acc); }
   .ghost { position:absolute; top:20px; bottom:0; width:1px; background:rgba(255,255,255,.5); z-index:3; pointer-events:none; display:none; }
+  .shopmarks { position:absolute; left:0; right:0; top:20px; height:5px; pointer-events:none; }
+  .shopmarks i { position:absolute; height:5px; background:#c9732e; border-radius:2px; }
+  .shopmarks b { position:absolute; top:-1px; font:600 9px system-ui; color:#e8a066; transform:translateY(-100%); }
+  /* player controls */
+  .pctl { position:absolute; left:0; right:0; bottom:0; padding:28px 10px 8px; background:linear-gradient(transparent, rgba(0,0,0,.75));
+          opacity:0; transition:opacity .2s; z-index:20; cursor:default; }
+  .phone:hover .pctl, .phone.paused .pctl { opacity:1; }
+  .pbar { position:relative; height:14px; cursor:pointer; display:flex; align-items:center; }
+  .pbar .track { position:absolute; left:0; right:0; height:4px; background:rgba(255,255,255,.3); border-radius:2px; transition:height .1s; }
+  .pbar:hover .track { height:6px; }
+  .pbar .fill { position:absolute; left:0; height:100%; background:#e03a2f; border-radius:2px; }
+  .pbar .knob { position:absolute; width:12px; height:12px; margin-left:-6px; border-radius:50%; background:#e03a2f; transform:scale(0); transition:transform .1s; }
+  .pbar:hover .knob { transform:scale(1); }
+  .prow { display:flex; align-items:center; gap:6px; margin-top:2px; }
+  .pctl button.ic { background:none; border:none; color:#fff; padding:4px; width:34px; height:30px; display:flex; align-items:center; justify-content:center; }
+  .pctl button.ic:hover { background:rgba(255,255,255,.12); }
+  .pctl button.ic svg { width:22px; height:22px; fill:#fff; }
+  .pvol { width:0; opacity:0; transition:width .15s, opacity .15s; accent-color:#fff; }
+  .pvolwrap:hover .pvol, .pvol:focus { width:70px; opacity:1; }
+  .pvolwrap { display:flex; align-items:center; }
+  .ptime { color:#fff; font-size:12.5px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .phone:fullscreen { height:100vh; border-radius:0; border:none; margin:auto; }
   .capmarks { position:absolute; left:0; right:0; bottom:3px; height:4px; pointer-events:none; }
   .capmarks i { position:absolute; height:4px; background:rgba(255,255,255,.3); border-radius:2px; }
   .tlfoot { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:8px; }
@@ -256,10 +278,16 @@ function renderMain(){
         <div id="brand" class="brand"><img id="brandImg" alt=""><span id="brandTxt"></span></div>
         <div class="ov cap" id="cap"></div>
         <video id="outv" controls playsinline style="display:none"></video>
-      </div>
-      <div class="transport">
-        <button id="back2">-2s</button><button id="play" style="min-width:90px">Play</button><button id="fwd2">+2s</button>
-        <span class="dim" id="tnow">0.00</span>
+        <div class="pctl" id="pctl">
+          <div class="pbar" id="pbar"><div class="track"><div class="fill" id="pfill"></div></div><div class="knob" id="pknob"></div></div>
+          <div class="prow">
+            <button class="ic" id="play" title="Play (Space)"></button>
+            <span class="pvolwrap"><button class="ic" id="mute" title="Mute"></button><input type="range" class="pvol" id="pvol" min="0" max="1" step="0.02"></span>
+            <span class="ptime" id="tnow">0:00 / 0:00</span>
+            <div class="spacer" style="flex:1"></div>
+            <button class="ic" id="fs" title="Full screen"></button>
+          </div>
+        </div>
       </div>
     </div>
     <div class="col-edit">
@@ -304,7 +332,8 @@ function renderMain(){
             <span class="dim">items</span><select id="sFit"><option value="stretch">Stretch to fill</option><option value="fit">Keep icon shape</option></select></div>
           <div class="row"><label>HP bar</label><label style="width:auto"><input type="checkbox" id="hpCrop"> Full screen</label><label style="width:auto"><input type="checkbox" id="hpStack"> Stack</label>
             <span class="dim">side</span><select id="hpSide"><option value="right">Right</option><option value="left">Left</option></select></div>
-          <div class="dim">Item and HP box positions are under Settings &gt; Screen regions.</div>
+          <div class="row"><label>Shop</label><label style="width:auto"><input type="checkbox" id="shopOn"> Fix items and hide HP while the shop is open</label></div>
+          <div class="dim">Shop moments show as orange marks on the timeline. Item and HP box positions are under Settings &gt; Screen regions.</div>
         </div>
       </div>
       <div class="card"><h3>Captions <span class="dim">checkbox = show on video · click text to jump there · colored number = who's talking, click / right-click to switch</span></h3>
@@ -343,13 +372,9 @@ function renderMain(){
   $('#tSrc').onclick = () => { tab='source'; setTab(); };
   $('#tOut').onclick = () => { tab='output'; setTab(); };
   const v = $('#vid');
-  $('#play').onclick = togglePlay;
-  $('#phone').addEventListener('click', e => { if(tab === 'source' && e.target.id !== 'outv') togglePlay(); });
-  $('#phone').style.cursor = 'pointer';
-  $('#back2').onclick = () => seek(v.currentTime - 2);
-  $('#fwd2').onclick = () => seek(v.currentTime + 2);
-  v.addEventListener('play', () => { $('#play').textContent = 'Pause'; slaves().forEach(x => x.play().catch(()=>{})); });
-  v.addEventListener('pause', () => { $('#play').textContent = 'Play'; slaves().forEach(x => x.pause()); });
+  setupPlayer();
+  v.addEventListener('play', () => { setPlayIcon(); slaves().forEach(x => x.play().catch(()=>{})); });
+  v.addEventListener('pause', () => { setPlayIcon(); slaves().forEach(x => x.pause()); });
   v.addEventListener('seeked', () => slaves().forEach(x => x.currentTime = v.currentTime));
   v.addEventListener('loadedmetadata', applyLayout);
   $('#saveBtn').onclick = () => save().then(() => toast('Saved'));
@@ -374,6 +399,56 @@ function renderMain(){
   setupStyle();
   $('#vid').src = `/media/source/${enc()}`; ['#bgv','#itv','#hpv'].forEach(x => $(x).src = $('#vid').src);
   setTab(); renderCaps(); resetHistory(); renderTimeline(); updateStatus();
+  if(cur.shop == null) pollShop(cur.name);
+}
+async function pollShop(name){
+  // a new clip gets checked for shop screens in the background; pick the result up when it lands
+  for(let i = 0; i < 40; i++){
+    await new Promise(r => setTimeout(r, 3000));
+    if(!cur || cur.name !== name) return;
+    const info = await api(`/api/clip/${encodeURIComponent(name)}`).catch(() => null);
+    if(info && info.shop != null){ if(cur && cur.name === name){ cur.shop = info.shop; window._inShop = null; renderTimeline(); } return; }
+  }
+}
+
+// ---------- player controls (YouTube style, shown on hover) ----------
+const ICON = {
+  play:'<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>',
+  pause:'<svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>',
+  vol:'<svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg>',
+  mute:'<svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.6 3 2.7-2.7-1.4-1.4-2.7 2.7-2.7-2.7-1.4 1.4 2.7 2.7-2.7 2.7 1.4 1.4 2.7-2.7 2.7 2.7 1.4-1.4z"/></svg>',
+  fs:'<svg viewBox="0 0 24 24"><path d="M5 5h5v2H7v3H5zm9 0h5v5h-2V7h-3zM5 14h2v3h3v2H5zm12 0h2v5h-5v-2h3z"/></svg>',
+  fsx:'<svg viewBox="0 0 24 24"><path d="M8 5h2v5H5V8h3zm6 0h2v3h3v2h-5zM5 14h5v5H8v-3H5zm9 0h5v2h-3v3h-2z"/></svg>'
+};
+let pvol = 1, pmuted = false;
+try { pvol = +(localStorage.getItem('cl_vol') ?? 1); } catch(e){}
+const kept = () => segs.filter(g => g.keep);
+const shortLen = () => kept().reduce((a, g) => a + g.e - g.s, 0);
+function toShort(t){ let o = 0; for(const g of kept()){ if(t < g.s) return o; if(t <= g.e) return o + t - g.s; o += g.e - g.s; } return o; }
+function fromShort(x){ let o = 0; const ks = kept(); for(const g of ks){ const L = g.e - g.s; if(x <= o + L) return g.s + (x - o); o += L; } return ks.length ? ks[ks.length-1].e : 0; }
+const mmss = x => { x = Math.max(0, x); return Math.floor(x/60) + ':' + String(Math.floor(x%60)).padStart(2,'0'); };
+function setPlayIcon(){ const v = $('#vid'), b = $('#play'); if(!b) return; b.innerHTML = v.paused ? ICON.play : ICON.pause; $('#phone').classList.toggle('paused', v.paused); }
+function applyVol(){ const b = $('#mute'); if(!b) return; const on = pmuted ? 0 : pvol; b.innerHTML = on ? ICON.vol : ICON.mute; $('#pvol').value = on; if(!gainNode) $('#vid').volume = on; }
+function setupPlayer(){
+  const ph = $('#phone'), bar = $('#pbar');
+  setPlayIcon(); applyVol(); $('#fs').innerHTML = ICON.fs;
+  ph.addEventListener('click', e => { if(tab === 'source' && !e.target.closest('#pctl') && e.target.id !== 'outv') togglePlay(); });
+  ph.style.cursor = 'pointer';
+  $('#pctl').addEventListener('click', e => e.stopPropagation());
+  $('#play').onclick = togglePlay;
+  $('#mute').onclick = () => { pmuted = !pmuted; if(!pmuted && !pvol) pvol = 1; applyVol(); };
+  $('#pvol').oninput = e => { pvol = +e.target.value; pmuted = pvol === 0; try { localStorage.setItem('cl_vol', pvol); } catch(_){} applyVol(); };
+  $('#fs').onclick = () => document.fullscreenElement ? document.exitFullscreen() : ph.requestFullscreen().catch(()=>{});
+  document.onfullscreenchange = () => { if($('#fs')) $('#fs').innerHTML = document.fullscreenElement ? ICON.fsx : ICON.fs; setTimeout(applyLayout, 50); };
+  const scrub = e => { const r = bar.getBoundingClientRect(), f = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)); seek(fromShort(f * shortLen()) + 0.001); };
+  bar.addEventListener('pointerdown', e => { bar.setPointerCapture(e.pointerId); scrub(e); bar.onpointermove = scrub; });
+  bar.addEventListener('pointerup', () => bar.onpointermove = null);
+}
+function updatePlayer(t){
+  const L = shortLen(), x = toShort(t), f = L ? Math.min(1, x / L) * 100 : 0;
+  $('#pfill').style.width = f + '%'; $('#pknob').style.left = f + '%';
+  $('#tnow').textContent = `${mmss(x)} / ${mmss(L)}`;
+  $('#pctl').style.display = tab === 'source' ? '' : 'none';
 }
 
 function slaves(){ return ['#bgv','#itv','#hpv'].map(s => $(s)).filter(x => x && x.style.display !== 'none' && x.parentElement.style.display !== 'none'); }
@@ -382,7 +457,7 @@ function seek(t){ const v = $('#vid'); v.currentTime = Math.max(0, Math.min(cur.
 
 function ensureAudio(){
   if(actx) return;
-  try { actx = new AudioContext(); const src = actx.createMediaElementSource($('#vid')); gainNode = actx.createGain(); src.connect(gainNode).connect(actx.destination); } catch(e){ actx = null; }
+  try { actx = new AudioContext(); const src = actx.createMediaElementSource($('#vid')); gainNode = actx.createGain(); src.connect(gainNode).connect(actx.destination); $('#vid').volume = 1; } catch(e){ actx = null; }
 }
 
 function setTab(){
@@ -391,6 +466,7 @@ function setTab(){
   $('#tOut').disabled = !cur.has_output;
   if(tab==='output' && cur.has_output){ $('#vid').pause(); out.src = `/media/output/${enc()}?v=${Date.now()}`; out.style.display = ''; }
   else { tab='source'; out.pause(); out.style.display = 'none'; }
+  if($('#pctl')) $('#pctl').style.display = tab === 'source' ? '' : 'none';
   updateOverlay();
 }
 
@@ -411,6 +487,8 @@ function applyLayout(){
       Object.assign(items.style, {display:'', left:(it.x*k)+'px', top:(it.y*k)+'px', width:(it.w*k)+'px', height:(it.h*k)+'px'});
       const zx = (it.w*k) / sw, zy = (it.h*k) / sh;
       Object.assign(iv.style, {width:(cur.width*zx)+'px', height:(cur.height*zy)+'px', left:(-sx*zx)+'px', top:(-sy*zy)+'px'});
+      const sy2 = Math.max(0, Math.min(cur.height - sh, sy + Math.round(cur.height * (cfg.shop_items_dy ?? -0.036))));
+      iv.dataset.top = -sy*zy; iv.dataset.shopTop = -sy2*zy;
     } else items.style.display = 'none';
   }
   const hp = cur.hp && cur.hp[layout], hpd = $('#hp');
@@ -419,6 +497,7 @@ function applyLayout(){
     Object.assign(hpd.style, {display:'', left:(hp.x*k)+'px', top:(hp.y*k)+'px', width:(hp.w*k)+'px', height:(hp.h*k)+'px'});
     Object.assign(hv.style, {width:(cur.width*zx)+'px', height:(cur.height*zy)+'px', left:(-sx*zx)+'px', top:(-sy*zy)+'px'});
   } else hpd.style.display = 'none';
+  hpd.dataset.on = hp ? '1' : ''; window._inShop = null;
   const v = $('#vid'); slaves().forEach(x => { x.currentTime = v.currentTime; if(!v.paused) x.play().catch(()=>{}); });
   updateOverlay();
 }
@@ -510,6 +589,8 @@ function renderTimeline(){
       <span class="lab">${g.keep ? '' : 'removed · '}${(g.e-g.s).toFixed(1)}s${g.keep && Math.abs((g.vol??1)-1) > 0.01 ? ` · vol ${Math.round(g.vol*100)}%` : ''}</span>
       ${g.keep ? `<div class="volbar" style="height:${Math.min(100, (g.vol??1)/3*100)}%"></div>` : ''}</div>`).join('');
   html += segs.slice(0, -1).map((g, i) => `<div class="handle" data-i="${i}" title="drag to move this cut" style="left:${pct(g.e)}"></div>`).join('');
+  if(cur.shop && cur.shop.length && cfg.shop_detect !== false)
+    html += `<div class="shopmarks">${cur.shop.map(([a, b]) => `<i style="left:${pct(a)};width:${pct(b-a)}" title="shop open: HP bar hidden, items read from higher up"></i>`).join('')}</div>`;
   html += `<div class="capmarks">${caps.filter(c => c.on !== false).map(c => `<i style="left:${pct(c.s)};width:${pct(Math.max(0.05, c.e-c.s))}"></i>`).join('')}</div>`;
   html += `<div class="ghost" id="ghost"></div><div class="ph" id="ph" style="left:${pct($('#vid')?.currentTime || 0)}"></div>`;
   tl.innerHTML = html;
@@ -638,6 +719,16 @@ async function save(){
   Object.assign(cur, info); dirty = false; sortCaps(); renderCaps(); updateStatus(); refresh();
 }
 
+// the shop moves the items panel up and covers the HP bar; mirror what the renderer does
+function applyShop(t){
+  const on = !!(cfg.shop_detect !== false && cur.shop && cur.shop.some(([a, b]) => t >= a && t < b));
+  if(on === window._inShop) return;
+  window._inShop = on;
+  const iv = $('#itv'), hpd = $('#hp');
+  if(iv && iv.dataset.top) iv.style.top = (on ? iv.dataset.shopTop : iv.dataset.top) + 'px';
+  if(hpd && hpd.dataset.on) hpd.style.display = on ? 'none' : '';
+}
+
 // ---------- playback loop: skip cut parts, apply part volume, sync panels, captions ----------
 function tick(){
   requestAnimationFrame(tick);
@@ -649,10 +740,10 @@ function tick(){
       const next = segs.find(x => x.keep && x.s >= g.e - 0.001) || segs.find(x => x.keep);
       if(next){ if(next.s <= t && !v.paused) v.pause(); v.currentTime = next.s + 0.001; }
     }
-    if(gainNode && g) gainNode.gain.value = g.keep ? (g.vol ?? 1) : 0;
+    if(gainNode && g) gainNode.gain.value = g.keep ? (g.vol ?? 1) * (pmuted ? 0 : pvol) : 0;
     slaves().forEach(x => { if(Math.abs(x.currentTime - t) > 0.15) x.currentTime = t; });
     const ph = $('#ph'); if(ph){ ph.style.left = (t / cur.duration * 100) + '%'; if(!v.paused) followPlayhead(false); }
-    $('#tnow').textContent = `${t.toFixed(2)} / ${cur.duration.toFixed(1)}s`;
+    updatePlayer(t); applyShop(t);
     const cap = $('#cap'), i = caps.findIndex(c => c.on !== false && t >= c.s && t < c.e);
     document.querySelectorAll('.crow').forEach(r => r.classList.toggle('on', +r.dataset.i === i));
     if(i < 0){ cap.innerHTML = ''; }
@@ -708,6 +799,7 @@ function fillStyle(){
   const hasLogo = cur && cur.brand && (cur.brand.crop?.logo || cur.brand.stack?.logo);
   $('#bHint').style.display = hasLogo ? 'none' : ''; $('#bLogoState').textContent = hasLogo ? 'current: ' + c.brand_logo : '';
   $('#sBg').value = c.stack_bg || 'black'; $('#sFit').value = c.items_fit || 'stretch';
+  $('#shopOn').checked = c.shop_detect !== false;
   const hl = c.hp_layouts || []; $('#hpCrop').checked = hl.includes('crop'); $('#hpStack').checked = hl.includes('stack'); $('#hpSide').value = c.hp_side || 'right';
 }
 function styleBody(){
@@ -717,7 +809,7 @@ function styleBody(){
     caption_y:{crop:+$('#sYcrop').value, stack:+$('#sYstack').value},
     title_font:$('#sTFont').value.trim() || 'Impact', title_size:+$('#sTSize').value, title_color:unhex($('#sTCol').value), title_outline:unhex($('#sTOut').value),
     brand_enabled:$('#bOn').checked, brand_text:$('#bTxt').value.trim(), brand_size:+$('#bSize').value, brand_pos:$('#bPos').value,
-    stack_bg:$('#sBg').value, items_fit:$('#sFit').value, hp_side:$('#hpSide').value,
+    stack_bg:$('#sBg').value, shop_detect:$('#shopOn').checked, items_fit:$('#sFit').value, hp_side:$('#hpSide').value,
     hp_layouts:[...($('#hpCrop').checked ? ['crop'] : []), ...($('#hpStack').checked ? ['stack'] : [])] };
 }
 async function saveStyle(){
