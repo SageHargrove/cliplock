@@ -65,8 +65,10 @@ DEFAULTS = {
     "brand_size": 64,
     "brand_pos": "under_title",
     "shop_detect": True,            # the shop moves the items panel up and covers the HP bar
-    "shop_items_dy": -0.036,
-    "shop_items_trim": 0.022,      # top strip of the items panel blanked in the shop (fraction of screen height)       # how far the items panel moves in the shop (fraction of screen height)       # under_title | above_captions
+    # in the shop the souls row moves up 32px and the item rows 40px (1080p), so each part is shifted on its own
+    "shop_split": 0.8704,           # screen height where the souls row ends and the item rows start
+    "shop_top_dy": -0.0296,
+    "shop_items_dy": -0.0370,
 }
 
 VIDEO_EXT = {".mp4", ".mkv", ".mov", ".webm"}
@@ -541,11 +543,16 @@ def layout_graph(cfg, layout, w, h, inp, shop=()):
         g.append(f"[t1][it]overlay={it['x']}:{it['y']}[t2]")
         last = "t2"
         if shop_items:
-            sy2 = max(0, min(h - sh, sy + int(h * cfg.get("shop_items_dy", -0.036))))
-            # the shop draws stat spikes just above the souls row; blank the top strip so their glow doesn't peek in
-            t = max(0, min(sh - 2, int(h * cfg.get("shop_items_trim", 0.022))))
-            g.append(f"[ls]crop={sw}:{sh - t}:{sx}:{sy2 + t},pad={sw}:{sh}:0:{t}:color=black,"
-                     f"scale={it['w']}:{it['h']},setsar=1[its]")
+            ys, dt, di = int(h * cfg.get("shop_split", 0.8704)), int(round(h * cfg.get("shop_top_dy", -0.0296))), \
+                int(round(h * cfg.get("shop_items_dy", -0.037)))
+            h1 = max(0, min(sh, ys - sy))
+            if 0 < h1 < sh:
+                g += [f"[ls]split=2[lsa][lsb]",
+                      f"[lsa]crop={sw}:{h1}:{sx}:{max(0, sy + dt)}[sa]",
+                      f"[lsb]crop={sw}:{sh - h1}:{sx}:{max(0, min(h - (sh - h1), ys + di))}[sb]",
+                      f"[sa][sb]vstack,scale={it['w']}:{it['h']},setsar=1[its]"]
+            else:
+                g.append(f"[ls]crop={sw}:{sh}:{sx}:{max(0, min(h - sh, sy + di))},scale={it['w']}:{it['h']},setsar=1[its]")
             g.append(f"[t2][its]overlay={it['x']}:{it['y']}:enable='{in_shop}'[t2s]")
             last = "t2s"
     else:

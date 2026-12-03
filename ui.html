@@ -46,7 +46,9 @@
   .panel > video { inset:0; width:100%; height:100%; object-fit:cover; }
   #items > video, #hp > video { object-fit:fill; inset:auto; }
   #hp { z-index:2; }
-  #items.shop::before { content:''; position:absolute; left:0; right:0; top:0; height:var(--trim, 0px); background:#000; z-index:1; }
+  #items2 { position:absolute; left:0; right:0; top:0; overflow:hidden; display:none; z-index:1; }
+  #items.shop #items2 { display:block; }
+  #items2 > video { position:absolute; object-fit:fill; }
   #bgv { inset:0; width:100%; height:100%; object-fit:cover; filter:blur(14px) brightness(.7); transform:scale(1.08); }
   .brand { position:absolute; z-index:3; pointer-events:none; display:none; align-items:center; white-space:nowrap; }
   .brand img { display:block; }
@@ -194,8 +196,8 @@
     <span class="dim">x</span><input type="number" id="hx" step="0.005"><span class="dim">y</span><input type="number" id="hy" step="0.005">
     <span class="dim">w</span><input type="number" id="hw" step="0.005"><span class="dim">h</span><input type="number" id="hh" step="0.005">
     <span class="dim">size</span><input type="number" id="hsz" min="120" max="900" step="10"></div>
-  <div class="row"><label>Shop shift</label><input type="number" id="shopDy" step="0.002" min="-0.1" max="0.1"><span class="dim">how far the items panel moves up in the shop (more negative = higher)</span>
-    <span class="dim" style="margin-left:8px">blank top</span><input type="number" id="shopTrim" step="0.002" min="0" max="0.1"></div>
+  <div class="row"><label>Shop shift</label><input type="number" id="shopDy" step="0.002" min="-0.1" max="0.1"><span class="dim">item rows</span>
+    <span class="dim" style="margin-left:8px">souls row</span><input type="number" id="shopTrim" step="0.001" min="-0.1" max="0.1"><span class="dim">how far each moves up in the shop</span></div>
   <div class="row"><button id="previewBox">Check boxes on current clip</button></div>
   <div class="dim">Fractions of the screen. Pause a clip on a frame where your items and HP show, then check: yellow lines every 5%, red box = items, cyan box = HP bar.</div>
   <img id="gridImg" alt="">
@@ -285,7 +287,7 @@ function renderMain(){
       <div class="phone" id="phone">
         <video id="bgv" muted playsinline preload="auto"></video>
         <div class="panel" id="game"><video id="vid" playsinline preload="auto"></video></div>
-        <div class="panel" id="items"><video id="itv" muted playsinline preload="auto"></video></div>
+        <div class="panel" id="items"><video id="itv" muted playsinline preload="auto"></video><div id="items2"><video id="itv2" muted playsinline preload="auto"></video></div></div>
         <div class="panel" id="hp"><video id="hpv" muted playsinline preload="auto"></video></div>
         <div class="ov ttl" id="ttl"></div>
         <div id="brand" class="brand"><img id="brandImg" alt=""><span id="brandTxt"></span></div>
@@ -413,7 +415,7 @@ function renderMain(){
   setTool(tool);
   setupTimeline();
   setupStyle();
-  $('#vid').src = `/media/source/${enc()}`; ['#bgv','#itv','#hpv'].forEach(x => $(x).src = $('#vid').src);
+  $('#vid').src = `/media/source/${enc()}`; ['#bgv','#itv','#itv2','#hpv'].forEach(x => $(x).src = $('#vid').src);
   setTab(); renderCaps(); resetHistory(); renderTimeline(); updateStatus();
   if(cur.shop == null) pollShop(cur.name);
 }
@@ -467,7 +469,7 @@ function updatePlayer(t){
   $('#pctl').style.display = tab === 'source' ? '' : 'none';
 }
 
-function slaves(){ return ['#bgv','#itv','#hpv'].map(s => $(s)).filter(x => x && x.style.display !== 'none' && x.parentElement.style.display !== 'none'); }
+function slaves(){ return ['#bgv','#itv','#itv2','#hpv'].map(s => $(s)).filter(x => x && x.style.display !== 'none' && x.parentElement.style.display !== 'none' && !(x.id === 'itv2' && !$('#items').classList.contains('shop'))); }
 function togglePlay(){ const v = $('#vid'); if(tab!=='source') return; ensureAudio(); v.paused ? v.play() : v.pause(); }
 function seek(t){ const v = $('#vid'); v.currentTime = Math.max(0, Math.min(cur.duration || 1e9, t)); }
 
@@ -503,9 +505,13 @@ function applyLayout(){
       Object.assign(items.style, {display:'', left:(it.x*k)+'px', top:(it.y*k)+'px', width:(it.w*k)+'px', height:(it.h*k)+'px'});
       const zx = (it.w*k) / sw, zy = (it.h*k) / sh;
       Object.assign(iv.style, {width:(cur.width*zx)+'px', height:(cur.height*zy)+'px', left:(-sx*zx)+'px', top:(-sy*zy)+'px'});
-      const sy2 = Math.max(0, Math.min(cur.height - sh, sy + Math.round(cur.height * (cfg.shop_items_dy ?? -0.036))));
-      iv.dataset.top = -sy*zy; iv.dataset.shopTop = -sy2*zy;
-      items.style.setProperty('--trim', (cur.height * (cfg.shop_items_trim ?? 0.022) * zy) + 'px');
+      // shop: item rows shift by shop_items_dy, the souls row above them by shop_top_dy (drawn by #items2)
+      const H0 = cur.height, ys = Math.floor(H0 * (cfg.shop_split ?? 0.8704)), h1 = Math.max(0, Math.min(sh, ys - sy));
+      const dt = Math.round(H0 * (cfg.shop_top_dy ?? -0.0296)), di = Math.round(H0 * (cfg.shop_items_dy ?? -0.037));
+      iv.dataset.top = -sy*zy; iv.dataset.shopTop = -(sy + di)*zy;
+      const i2 = $('#items2'), v2 = $('#itv2');
+      i2.style.height = (h1 > 0 && h1 < sh ? h1*zy : 0) + 'px';
+      Object.assign(v2.style, {width:(cur.width*zx)+'px', height:(cur.height*zy)+'px', left:(-sx*zx)+'px', top:(-(sy + dt)*zy)+'px'});
     } else items.style.display = 'none';
   }
   const hp = cur.hp && cur.hp[layout], hpd = $('#hp');
@@ -794,7 +800,8 @@ function applyShop(t){
   if(on === window._inShop) return;
   window._inShop = on;
   const iv = $('#itv'), hpd = $('#hp');
-  if(iv && iv.dataset.top){ iv.style.top = (on ? iv.dataset.shopTop : iv.dataset.top) + 'px'; $('#items').classList.toggle('shop', on); }
+  if(iv && iv.dataset.top){ iv.style.top = (on ? iv.dataset.shopTop : iv.dataset.top) + 'px'; $('#items').classList.toggle('shop', on);
+    const v2 = $('#itv2'); if(on && v2){ v2.currentTime = $('#vid').currentTime; if(!$('#vid').paused) v2.play().catch(()=>{}); } else if(v2) v2.pause(); }
   if(hpd && hpd.dataset.on) hpd.style.display = on ? 'none' : '';
 }
 
@@ -931,7 +938,7 @@ function openSettings(){
   $('#sInbox').value = c.inbox || ''; $('#sLayout').value = c.layout; $('#sModel').value = c.whisper_model; $('#sWords').value = c.max_words;
   const r = c.items_rect || [0.005, 0.86, 0.27, 0.135]; ['rx','ry','rw','rh'].forEach((id, i) => $('#'+id).value = r[i]);
   const hr = c.hp_rect || [0.2083, 0.6157, 0.1042, 0.2639]; ['hx','hy','hw','hh'].forEach((id, i) => $('#'+id).value = hr[i]);
-  $('#hsz').value = c.hp_height || 360; $('#shopDy').value = c.shop_items_dy ?? -0.036; $('#shopTrim').value = c.shop_items_trim ?? 0.022;
+  $('#hsz').value = c.hp_height || 360; $('#shopDy').value = c.shop_items_dy ?? -0.036; $('#shopTrim').value = c.shop_top_dy ?? -0.0296;
   $('#gridImg').style.display = 'none';
   $('#settings').showModal();
 }
@@ -946,7 +953,7 @@ $('#previewBox').onclick = () => {
 };
 $('#sSave').onclick = async () => {
   const body = { inbox:$('#sInbox').value.trim().replace(/^"|"$/g, ''), layout:$('#sLayout').value, whisper_model:$('#sModel').value,
-    max_words:+$('#sWords').value, items_rect:rect(), hp_rect:hpRect(), hp_height:+$('#hsz').value, shop_items_dy:+$('#shopDy').value, shop_items_trim:+$('#shopTrim').value };
+    max_words:+$('#sWords').value, items_rect:rect(), hp_rect:hpRect(), hp_height:+$('#hsz').value, shop_items_dy:+$('#shopDy').value, shop_top_dy:+$('#shopTrim').value };
   try { cfg = await post('/api/config', body); toast('Settings saved'); $('#settings').close(); await refreshGeometry(); refresh(); }
   catch(e){ toast(e.message); }
 };
