@@ -74,7 +74,8 @@ def clip_info(c, name):
     return {"name": name, "source": meta["source"], "title": meta.get("title", ""), "layout": meta.get("layout"),
             "normalize": bool(meta.get("normalize")), "has_output": out.exists(),
             "up_to_date": rendered, "output": str(out), "mtime": (p / "clip.json").stat().st_mtime,
-            "fav": bool(lm.get("fav")), "label": lm.get("label") or "", "long": meta.get("kind") == "long"}
+            "fav": bool(lm.get("fav")), "label": lm.get("label") or "", "long": meta.get("kind") == "long",
+            "comp": meta.get("kind") == "comp"}
 
 
 def busy_names():
@@ -311,7 +312,7 @@ def get_clip(name):
                 width=w, height=h, has_audio=has_audio, stack=shorts.stack_geometry(c, w, h),
                 hp={lay: shorts.hp_geometry(c, lay, w, h) for lay in ("crop", "stack")},
                 brand={lay: shorts.brand_geometry(c, lay, meta.get("title", "")) for lay in ("crop", "stack")},
-                shop=shorts.read_shop(p), kind=meta.get("kind", "short"), burn=bool(meta.get("burn")),
+                shop=shorts.read_shop(p), kind=meta.get("kind", "short"), comp=meta.get("comp"), burn=bool(meta.get("burn")),
                 suggest=json.loads((p / "suggest.json").read_text()) if (p / "suggest.json").exists() else [],
                 srt=str(shorts.output_path(c, name).with_suffix(".srt")))
     if info["shop"] is None and name not in busy_names():
@@ -453,6 +454,117 @@ def bulk():
     return jsonify({"done": done, "skipped": skipped})
 
 
+# ---------- compilations ----------
+def comp_view(c, comps):
+    names = {p.name for p in Path(c["work_dir"]).iterdir() if (p / "clip.json").exists()}
+    labels = {}
+    out = []
+    for cid, comp in comps.items():
+        ms = []
+        for m in comp.get("moments") or []:
+            if m["clip"] not in labels:
+                labels[m["clip"]] = (list_meta(Path(c["work_dir"]) / m["clip"]).get("label") or m["clip"]) if m["clip"] in names else m["clip"]
+            also = [o.get("name") for oid, o in comps.items() if oid != cid and any(
+                x["clip"] == m["clip"] and x["s"] < m["e"] and x["e"] > m["s"] for x in o.get("moments") or [])]
+            ms.append({**m, "label": labels[m["clip"]], "missing": m["clip"] not in names, "also": also})
+        clip = shorts.comp_clip_name(cid)
+        out.append({"id": cid, "name": comp.get("name", ""), "moments": ms, "created": comp.get("created", 0),
+                    "clip": clip if clip in names else None,
+                    "stale": clip in names and comp.get("built") != shorts.stable_moments(comp.get("moments") or [])})
+    return sorted(out, key=lambda x: -x["created"])
+
+
+@app.get("/api/comps")
+def comps_list():
+    c = cfg()
+    return jsonify(comp_view(c, shorts.load_comps(c)))
+
+
+@app.post("/api/comps")
+def comps_new():
+    c = cfg()
+    comps = shorts.load_comps(c)
+    cid = f"{int(time.time() * 1000) % 10 ** 10:x}"
+    name = ((request.get_json(silent=True) or {}).get("name") or "").strip() or f"Compilation {len(comps) + 1}"
+    comps[cid] = {"name": name[:80], "moments": [], "created": time.time()}
+    shorts.save_comps(c, comps)
+    return jsonify({"id": cid})
+
+
+@app.post("/api/comps/<cid>")
+def comps_update(cid):
+    c = cfg()
+    comps = shorts.load_comps(c)
+    if cid not in comps:
+        abort(404)
+    b = request.get_json(force=True) or {}
+    if "name" in b:
+        comps[cid]["name"] = str(b["name"]).strip()[:80] or comps[cid]["name"]
+    if "moments" in b:
+        comps[cid]["moments"] = [{"id": m.get("id") or f"m{int(time.time() * 1e6) % 10 ** 9:x}{i}", "clip": m["clip"],
+                                  "s": round(float(m["s"]), 3), "e": round(float(m["e"]), 3)}
+                                 for i, m in enumerate(b["moments"]) if float(m["e"]) - float(m["s"]) > 0.2]
+    shorts.save_comps(c, comps)
+    return jsonify({"ok": True})
+
+
+@app.delete("/api/comps/<cid>")
+def comps_delete(cid):
+    c = cfg()
+    comps = shorts.load_comps(c)
+    comps.pop(cid, None)
+    shorts.save_comps(c, comps)
+    return jsonify({"ok": True})
+
+
+@app.post("/api/comps/<cid>/add")
+def comps_add(cid):
+    """Add moments: [{clip, s, e}] from Clip this, or [{clip}] for whole clips (their kept part)."""
+    c = cfg()
+    comps = shorts.load_comps(c)
+    if cid not in comps:
+        abort(404)
+    added = 0
+    for m in (request.get_json(force=True) or {}).get("moments") or []:
+        wd(m["clip"])
+        s, e = (float(m["s"]), float(m["e"])) if "s" in m else shorts.kept_range(c, m["clip"])
+        if e - s > 0.2:
+            comps[cid]["moments"].append({"id": f"m{int(time.time() * 1e6) % 10 ** 9:x}{added}", "clip": m["clip"],
+                                          "s": round(s, 3), "e": round(e, 3)})
+            added += 1
+    shorts.save_comps(c, comps)
+    return jsonify({"added": added, "name": comps[cid]["name"]})
+
+
+@app.post("/api/comps/<cid>/build")
+def comps_build(cid):
+    c = cfg()
+    if cid not in shorts.load_comps(c):
+        abort(404)
+    name = shorts.comp_clip_name(cid)
+    if name in busy_names():
+        return jsonify({"error": "Already building"}), 409
+    add_job("compile", name, lambda j: shorts.build_comp(cfg(), cid, log=lambda m: j.update(msg=m)))
+    return jsonify({"clip": name})
+
+
+@app.get("/media/thumb/<name>")
+def media_thumb(name):
+    """A small still of a clip's source at time t (cached), for compilation moments."""
+    c = cfg()
+    src = Path(shorts.load_meta(wd(name))["source"])
+    t = max(0.0, request.args.get("t", 1.0, type=float))
+    d = Path(c["work_dir"]) / "_thumbs"
+    d.mkdir(exist_ok=True)
+    out = d / f"{name}_{int(src.stat().st_mtime)}_{t:.1f}.jpg"
+    if not out.exists():
+        subprocess.run([c["ffmpeg"], "-v", "error", "-y", "-ss", f"{t:.2f}", "-i", str(src), "-frames:v", "1",
+                        "-vf", "scale=320:-2", "-q:v", "5", str(out)], **shorts.NOWIN)
+    if not out.exists():
+        abort(404)
+    return send_file(out, max_age=86400)
+
+
 @app.get("/media/source/<name>")
 def media_source(name):
     return send_file(shorts.load_meta(wd(name))["source"], conditional=True, max_age=0)
@@ -492,7 +604,7 @@ def set_config():
     allowed = {"inbox", "layout", "whisper_model", "max_words", "caption_upper", "caption_font", "caption_size",
                "speaker_colors", "caption_highlight", "caption_outline", "caption_outline_w", "caption_y",
                "title_font", "title_size", "title_color", "title_outline", "stack_bg", "items_rect", "items_fit", "hp_rect", "hp_height", "hp_layouts",
-               "brand_enabled", "brand_text", "brand_size", "brand_pos", "hp_side", "shop_detect", "positions", "title_italic", "shop_items_dy", "shop_top_dy", "shop_split", "title_y_crop", "title_fade", "looks", "look", "saved", "recordings"}
+               "brand_enabled", "brand_text", "brand_size", "brand_pos", "hp_side", "shop_detect", "positions", "title_italic", "shop_items_dy", "shop_top_dy", "shop_split", "title_y_crop", "title_fade", "looks", "look", "saved", "recordings", "clip_len"}
     shorts.save_cfg({k: v for k, v in b.items() if k in allowed})
     return jsonify(cfg())
 

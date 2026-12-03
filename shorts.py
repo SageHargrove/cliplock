@@ -18,6 +18,7 @@ from pathlib import Path
 
 DEFAULTS = {
     "inbox": "",
+    "clip_len": 10,                 # Clip this: grab this many seconds before the playhead
     "recordings": "",               # where full stream recordings live (Pick game); empty = the clip folder
     "work_dir": "shorts_work",
     "output_dir": "shorts_out",
@@ -766,6 +767,123 @@ def prep_game(cfg, src, s, e, n, log=print):
     write_captions(wd, transcribe(cfg, out, long=True))
     (wd / "suggest.json").write_text(json.dumps(find_sinners(cfg, out, log)))
     return name
+
+
+# ---------- compilations ----------
+COMP_W, COMP_H, COMP_FPS = 1920, 1080, 60
+
+
+def comps_path(cfg):
+    return Path(cfg["work_dir"]) / "_comps.json"
+
+
+def load_comps(cfg):
+    p = comps_path(cfg)
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+
+
+def save_comps(cfg, comps):
+    comps_path(cfg).write_text(json.dumps(comps, indent=1), encoding="utf-8")
+
+
+def comp_clip_name(cid):
+    return f"comp_{cid}"
+
+
+def kept_range(cfg, name):
+    """First kept moment to last kept moment of a clip (what 'add the whole clip' means)."""
+    wd = Path(cfg["work_dir"]) / name
+    meta = load_meta(wd)
+    ks = kept(segments_of(meta, probe(cfg, meta["source"])[2]))
+    return (ks[0]["s"], ks[-1]["e"]) if ks else (0.0, probe(cfg, meta["source"])[2])
+
+
+def _split_caption(c, max_words):
+    """Long-form captions are sentence length; shorts want a few words at a time. Split evenly by word."""
+    words = c["t"].split()
+    if len(words) <= max_words:
+        return [c]
+    n = -(-len(words) // max_words)
+    per = (c["e"] - c["s"]) / len(words)
+    out, i = [], 0
+    for k in range(n):
+        chunk = words[i:i + max_words]
+        out.append({**c, "s": c["s"] + i * per, "e": c["s"] + (i + len(chunk)) * per, "t": " ".join(chunk)})
+        i += len(chunk)
+    return out
+
+
+def build_comp(cfg, cid, log=print):
+    """Stitch a compilation's moments into one source video (1080p60, hard cuts) with their captions, and make it
+    a normal clip in cliplock so the regular editor, styles and render all work on it."""
+    comp = load_comps(cfg)[cid]
+    moments = comp.get("moments") or []
+    if not moments:
+        raise RuntimeError("This compilation has no moments yet.")
+    out_dir = BASE / "clips" / "comps"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    name = comp_clip_name(cid)
+    wd = Path(cfg["work_dir"]) / name
+    wd.mkdir(parents=True, exist_ok=True)
+    parts, caps, off = [], [], 0.0
+    vf = (f"scale={COMP_W}:{COMP_H}:force_original_aspect_ratio=decrease,pad={COMP_W}:{COMP_H}:(ow-iw)/2:(oh-ih)/2,"
+          f"fps={COMP_FPS},setsar=1,format=yuv420p")
+    for i, m in enumerate(moments, 1):
+        mwd = Path(cfg["work_dir"]) / m["clip"]
+        if not (mwd / "clip.json").exists():
+            raise RuntimeError(f"Moment {i} comes from {m['clip']}, which was removed from cliplock.")
+        src = load_meta(mwd)["source"]
+        s, e = float(m["s"]), float(m["e"])
+        has_audio = probe(cfg, src)[3]
+        log(f"cutting moment {i} of {len(moments)}")
+        part = wd / f"part{i:02d}.mp4"
+        cmd = [cfg["ffmpeg"], "-y", "-v", "error", "-ss", f"{s:.3f}", "-t", f"{e - s:.3f}", "-i", str(src)]
+        if not has_audio:
+            cmd += ["-f", "lavfi", "-t", f"{e - s:.3f}", "-i", "anullsrc=r=48000:cl=stereo"]
+        cmd += ["-map", "0:v:0", "-map", "0:a:0" if has_audio else "1:a:0", "-vf", vf,
+                "-af", "aresample=48000,aformat=channel_layouts=stereo", "-c:v", "libx264", "-preset", "veryfast",
+                "-crf", "16", "-c:a", "aac", "-b:a", "192k", "-shortest", str(part)]
+        subprocess.run(cmd, check=True, **NOWIN)
+        parts.append(part)
+        for c in read_captions(mwd):
+            if not c.get("on", True) or c["e"] <= s or c["s"] >= e:
+                continue
+            c2 = {**c, "s": max(c["s"], s) - s + off, "e": min(c["e"], e) - s + off}
+            caps += _split_caption(c2, cfg["max_words"])
+        off += probe(cfg, part)[2]
+    log("joining moments")
+    lst = wd / "parts.txt"
+    lst.write_text("".join(f"file '{p.name}'\n" for p in parts), encoding="utf-8")
+    out = out_dir / f"{name}.mp4"
+    subprocess.run([cfg["ffmpeg"], "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy",
+                    "-movflags", "+faststart", str(out)], check=True, cwd=wd, **NOWIN)
+    for p in parts:
+        p.unlink(missing_ok=True)
+    lst.unlink(missing_ok=True)
+    meta = load_meta(wd) if (wd / "clip.json").exists() else {}
+    meta.pop("segments", None)
+    meta.pop("rendered", None)
+    meta.update({"source": str(out.resolve()), "kind": "comp", "comp": cid})
+    meta.setdefault("title", comp.get("name", ""))
+    meta.setdefault("layout", cfg["layout"])
+    save_meta(wd, meta)
+    write_captions(wd, caps)
+    for f in ("shop.json", "suggest.json"):
+        (wd / f).unlink(missing_ok=True)
+    (wd / "shop.json").write_text(json.dumps(detect_shop(cfg, out)))
+    lm = wd / "list.json"     # show the compilation's name in the clip list
+    lj = json.loads(lm.read_text(encoding="utf-8")) if lm.exists() else {}
+    if not lj.get("label"):
+        lj["label"] = comp.get("name", "")
+        lm.write_text(json.dumps(lj), encoding="utf-8")
+    comps = load_comps(cfg)
+    comps[cid]["built"] = stable_moments(moments)
+    save_comps(cfg, comps)
+    return name
+
+
+def stable_moments(moments):
+    return json.dumps([[m["clip"], round(float(m["s"]), 2), round(float(m["e"]), 2)] for m in moments])
 
 
 # ---------- video ----------

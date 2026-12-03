@@ -143,6 +143,23 @@
   .hovthumb span { display:inline-block; margin-top:4px; color:#fff; font:600 13px system-ui; text-shadow:0 1px 3px #000; }
   .gplayer { position:relative; background:#000; border-radius:8px; overflow:hidden; }
   .gplayer video { width:100%; aspect-ratio:16/9; display:block; background:#000; cursor:pointer; }
+  #compDlg { width:min(1300px, 97vw); }
+  .comps { flex:0 0 22%; display:flex; flex-direction:column; gap:6px; overflow:auto; }
+  .comp { border:1px solid var(--line); border-radius:8px; padding:8px 10px; cursor:pointer; }
+  .comp.view { border-color:var(--acc); }
+  .comp .dim { font-size:12px; }
+  .moms { flex:1 1 44%; overflow:auto; display:flex; flex-direction:column; gap:6px; }
+  .mom { display:flex; gap:8px; align-items:center; border:1px solid var(--line); border-radius:8px; padding:6px; background:#111; cursor:pointer; }
+  .mom.view { border-color:#5ce1e6; }
+  .mom img { width:112px; aspect-ratio:16/9; object-fit:cover; border-radius:4px; background:#000; flex:none; }
+  .mom .mi { flex:1; min-width:0; font-size:12.5px; }
+  .mom .mi b { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .mom .tt { display:flex; gap:3px; align-items:center; margin-top:4px; flex-wrap:wrap; }
+  .mom .tt input { width:68px; padding:2px 4px; }
+  .mom .tt button, .mom .ord button { padding:1px 6px; font-size:12px; }
+  .mom .ord { display:flex; flex-direction:column; gap:2px; }
+  .mom .also { color:#e8a066; font-size:11.5px; }
+  .mom .miss { color:#ff7b72; font-size:11.5px; }
   .gplayer:fullscreen { display:flex; flex-direction:column; justify-content:center; border-radius:0; }
   .gplayer:fullscreen video { flex:1; min-height:0; aspect-ratio:auto; object-fit:contain; }
   .gplayer .pctl { opacity:1; position:static; background:#111; padding:6px 10px 6px; }
@@ -207,6 +224,7 @@
   <h1>clip<span>lock</span> <small id="ver" style="font-size:11px;color:var(--dim);font-weight:400"></small></h1>
   <button class="primary" id="scanBtn">Pick clips</button>
   <button id="gameBtn" title="Pull a full match out of a stream recording for YouTube">Pick game</button>
+  <button id="compBtn" title="Stitch moments from your clips and games into one short">Compilations</button>
   <input id="importPath" placeholder="or paste a video/folder path" style="width:240px">
   <button id="importBtn">Add</button>
   <label class="drop" id="drop">drop videos here <input type="file" id="fileIn" accept="video/*" multiple hidden></label>
@@ -221,6 +239,38 @@
 </div>
 
 
+
+<dialog id="clipThisDlg" style="width:min(460px, 94vw)">
+  <h2 style="margin:0 0 8px" id="ctTitle">Clip this</h2>
+  <div class="row" id="ctLenRow"><label>Length</label><input type="number" id="ctLen" min="2" max="120" step="1" style="width:80px"><span class="dim">seconds before the playhead</span></div>
+  <div class="row"><label>Add to</label><select id="ctComp" style="flex:1"></select></div>
+  <div class="row" id="ctNewRow"><label>Name</label><input id="ctNew" placeholder="e.g. arrow snipes" style="flex:1"></div>
+  <div class="dim" id="ctHint" style="margin:4px 0 10px">You can trim it to the exact moment in Compilations. Shift+C adds to the last one used.</div>
+  <div class="actions"><div class="spacer" style="flex:1"></div><button id="ctCancel">Cancel</button><button class="primary" id="ctAdd">Add</button></div>
+</dialog>
+
+<dialog id="compDlg">
+  <h2 style="margin:0 0 4px">Compilations</h2>
+  <div class="dim" style="margin-bottom:10px">Moments come from ✂ Clip this in any clip or game, or "+ Compilation" on ticked clips. Trim and order them here, then build it into a short you edit like any other. Aim for 20 to 45s.</div>
+  <div class="pickwrap" style="height:min(64vh, 640px)">
+    <div class="comps" id="compList"></div>
+    <div class="moms" id="momList"></div>
+    <div class="pickprev" style="flex:1 1 34%">
+      <div class="gplayer"><video id="cVid" playsinline></video>
+        <div class="pctl"><div class="pbar" id="cBar"><div class="track"><div class="fill" id="cFill"></div></div><div class="knob" id="cKnob"></div></div>
+          <div class="prow"><button class="ic" id="cPlay"></button><span class="ptime" id="cTime">0:00 / 0:00</span>
+            <div style="flex:1"></div><button class="ic" id="cFs"></button></div></div></div>
+      <div class="dim" id="cHint">Click a moment to watch just that part. ▶ All plays them back to back.</div>
+      <div class="row" style="margin-top:6px"><button id="cAll">▶ All</button></div>
+    </div>
+  </div>
+  <div class="actions" style="margin-top:12px">
+    <input id="compName" placeholder="compilation name" style="width:220px">
+    <span class="dim" id="compTotal"></span>
+    <div class="spacer" style="flex:1"></div>
+    <button class="danger" id="compDel">Delete compilation</button>
+    <button id="compClose">Close</button><button class="primary" id="compBuild">Build short</button></div>
+</dialog>
 
 <dialog id="gamePicker" style="width:min(1250px, 97vw)">
   <h2 style="margin:0 0 4px">Pick a game</h2>
@@ -335,7 +385,7 @@ function renderListHead(){
   if(listSel.size){
     const sel = S.clips.filter(c => listSel.has(c.name)), allFav = sel.every(c => c.fav);
     bulk = `<div class="bulk"><b>${listSel.size} selected</b><div style="flex:1"></div><button id="bkNone" title="Clear selection">✕</button>
-      <button id="bkFav">${allFav ? '☆ Unfavorite' : '★ Favorite'}</button><button id="bkRender">Render</button>
+      <button id="bkFav">${allFav ? '☆ Unfavorite' : '★ Favorite'}</button><button id="bkRender">Render</button><button id="bkComp" title="Add these clips (their kept part) to a compilation">+ Compilation</button>
       ${listSel.size === 1 ? '<button id="bkRename">Rename</button>' : ''}<button id="bkDel">Remove</button>
       <button id="bkAll">Select all</button><div id="bkRenameBox" style="width:100%;display:none"></div></div>`;
   }
@@ -350,6 +400,7 @@ function renderListHead(){
   $('#bkNone').onclick = () => { listSel.clear(); renderListHead(); renderList(); };
   $('#bkAll').onclick = () => { shownClips().forEach(c => listSel.add(c.name)); renderListHead(); renderList(); };
   $('#bkFav').onclick = async () => { await go(S.clips.filter(c => listSel.has(c.name)).every(c => c.fav) ? 'unfav' : 'fav'); refresh(); };
+  $('#bkComp').onclick = () => openClipThis({clips:[...listSel]});
   $('#bkRender').onclick = async () => { if(cur && listSel.has(cur.name) && dirty) await save(); await go('render'); toast(`Rendering ${listSel.size} clip(s)...`); refresh(); };
   $('#bkDel').onclick = async () => {
     const r = await go('remove');
@@ -374,7 +425,7 @@ function renderList(){
     const [cls, label] = S.busy.includes(c.name) ? ['busy','working...'] : c.up_to_date ? ['ok','rendered'] : c.has_output ? ['old','edited since render'] : ['','ready to edit'];
     const el = document.createElement('div'); el.className = 'clip' + (cur && cur.name===c.name ? ' sel' : '') + (listSel.has(c.name) ? ' picked' : '');
     el.innerHTML = `<input type="checkbox" class="ck" ${listSel.has(c.name) ? 'checked' : ''} title="Select">
-      <div class="n">${c.fav ? '<span class="star">★</span>' : ''}${c.long ? '<span class="dim" title="full game for YouTube">▭ </span>' : ''}${esc(c.label || c.name)}</div>${c.label ? `<div class="sub">${esc(c.name)}</div>` : ''}<span class="badge ${cls}">${label}</span>`;
+      <div class="n">${c.fav ? '<span class="star">★</span>' : ''}${c.long ? '<span class="dim" title="full game for YouTube">▭ </span>' : ''}${c.comp ? '<span class="dim" title="compilation">⧉ </span>' : ''}${esc(c.label || c.name)}</div>${c.label ? `<div class="sub">${esc(c.name)}</div>` : ''}<span class="badge ${cls}">${label}</span>`;
     el.querySelector('.ck').onclick = e => { e.stopPropagation(); e.target.checked ? listSel.add(c.name) : listSel.delete(c.name); renderListHead(); el.classList.toggle('picked', e.target.checked); };
     el.onclick = () => openClip(c.name);
     l.appendChild(el);
@@ -423,6 +474,7 @@ $('#pickHide').onclick = async () => {
 };
 $('#scanBtn').onclick = openPicker;
 setupGamePicker();
+setupComps();
 $('#importBtn').onclick = async () => { const p=$('#importPath').value.trim(); if(!p) return; try { const r = await post('/api/import', {path:p}); toast(`Transcribing ${r.queued} clip(s)...`); $('#importPath').value=''; refresh(); } catch(e){ toast(e.message); } };
 async function uploadFiles(files){ const fd = new FormData(); [...files].forEach(f => fd.append('files', f)); toast('Copying...'); try { const r = await api('/api/upload', {method:'POST', body:fd}); toast(`Transcribing ${r.queued} clip(s)...`); refresh(); } catch(e){ toast(e.message); } }
 $('#fileIn').onchange = e => uploadFiles(e.target.files);
@@ -485,10 +537,12 @@ function renderMain(){
           <label style="width:auto"><input type="checkbox" id="burn"> Burn captions into the video</label>
           <button id="srtBtn" title="Write the .srt subtitle file for your current cuts and captions">Export .srt</button>
           <span class="dim">Render makes the video and the .srt. Upload the .srt in YouTube Studio under Subtitles.</span></div>
+        <div class="row" id="compRow" style="display:none"><span class="dim" id="compInfo"></span><button id="compEdit">Edit moments</button></div>
         <div class="actions">
           <button class="primary" id="renderBtn">Save + render</button>
           <button id="saveBtn">Save</button>
           <button id="retx">Re-transcribe</button>
+          <button id="clipThisBtn" title="Add the last few seconds before the playhead to a compilation (C)">✂ Clip this</button>
           <button class="danger" id="del">Remove</button>
           <span class="dim" id="status"></span>
         </div>
@@ -595,6 +649,12 @@ function renderMain(){
   setupTimeline();
   setupStyle();
   setupLong();
+  $('#clipThisBtn').onclick = () => openClipThis();
+  $('#compRow').style.display = cur.kind === 'comp' ? '' : 'none';
+  if(cur.kind === 'comp'){
+    $('#compInfo').textContent = 'Built from a compilation. Change, reorder or trim its moments there, then rebuild (that resets caption edits made here).';
+    $('#compEdit').onclick = () => openComps(cur.comp);
+  }
   $('#vid').src = `/media/source/${enc()}`; ['#bgv','#itv','#itv2','#itv3','#hpv'].forEach(x => $(x).src = $('#vid').src);
   setTab(); renderCaps(); resetHistory(); renderTimeline(); updateStatus();
   if(cur.shop == null) pollShop(cur.name);
@@ -1121,6 +1181,185 @@ function setupGamePicker(){
   };
 }
 
+// ---------- compilations ----------
+let comps = [], compSel = null, lastComp = null;
+try { lastComp = localStorage.getItem('cl_lastComp'); } catch(e){}
+// a preview player locked to a time range of one video, reused for moments
+function rangePlayer(ids){
+  const v = $(ids.v), bar = $(ids.bar); let range = [0, 0], queue = null;
+  const icon = () => $(ids.play).innerHTML = v.paused ? ICON.play : ICON.pause;
+  v.onplay = v.onpause = icon; icon();
+  $(ids.play).onclick = v.onclick = () => v.paused ? v.play().catch(()=>{}) : v.pause();
+  const gp = v.closest('.gplayer'), fsIcon = () => $(ids.fs).innerHTML = document.fullscreenElement === gp ? ICON.fsx : ICON.fs;
+  $(ids.fs).onclick = v.ondblclick = () => document.fullscreenElement ? document.exitFullscreen() : gp.requestFullscreen().catch(()=>{});
+  gp.addEventListener('fullscreenchange', fsIcon); fsIcon();
+  const api_ = {
+    set(src, lo, hi, play = true, q = null){
+      queue = q; range = [lo, hi];
+      const go = () => { v.currentTime = lo; if(play) v.play().catch(()=>{}); };
+      if(v.dataset.src !== src){ v.dataset.src = src; v.onloadedmetadata = go; v.src = src; } else go();
+    },
+    stop(){ v.pause(); queue = null; },
+    clear(){ v.pause(); v.removeAttribute('src'); delete v.dataset.src; queue = null; }
+  };
+  v.ontimeupdate = () => {
+    const [lo, hi] = range, L = Math.max(0.1, hi - lo);
+    if(hi && v.currentTime >= hi){ if(queue && queue.length){ const n = queue.shift(); api_.set(n.src, n.s, n.e, true, queue); n.on && n.on(); return; } v.pause(); v.currentTime = hi; }
+    if(v.currentTime < lo - 0.5) v.currentTime = lo;
+    const f = Math.max(0, Math.min(1, (v.currentTime - lo) / L)) * 100;
+    $(ids.fill).style.width = f + '%'; $(ids.knob).style.left = f + '%';
+    $(ids.time).textContent = `${mmss(v.currentTime - lo)} / ${mmss(L)}`;
+  };
+  const at = f => range[0] + f * (range[1] - range[0]);
+  const scrub = e => { const r = bar.getBoundingClientRect(); v.currentTime = at(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))); };
+  bar.addEventListener('pointerdown', e => { bar.setPointerCapture(e.pointerId); scrub(e); bar.onpointermove = scrub; });
+  bar.addEventListener('pointerup', () => bar.onpointermove = null);
+  hoverThumbs(bar, () => v.dataset.src, at, (f, t) => mmss(t - range[0]));
+  return api_;
+}
+let cPlayer = null;
+async function loadComps(){ comps = await api('/api/comps'); return comps; }
+
+// Clip this / + Compilation
+let ctMode = null;
+async function openClipThis(mode){
+  if(!mode && !cur) return toast('Open a clip or game first');
+  ctMode = mode || {clip: cur.name, t: $('#vid').currentTime};
+  await loadComps();
+  const many = ctMode.clips;
+  $('#ctTitle').textContent = many ? `Add ${ctMode.clips.length} clip${ctMode.clips.length > 1 ? 's' : ''} to a compilation` : 'Clip this';
+  $('#ctLenRow').style.display = many ? 'none' : '';
+  $('#ctHint').textContent = many ? 'Each clip goes in as one moment (its kept part). Trim them in Compilations.' : 'You can trim it to the exact moment in Compilations. Shift+C adds to the last one used.';
+  $('#ctLen').value = cfg.clip_len || 10;
+  $('#ctComp').innerHTML = comps.map(c => `<option value="${c.id}">${esc(c.name)} (${c.moments.length})</option>`).join('') + '<option value="__new">+ New compilation…</option>';
+  $('#ctComp').value = comps.some(c => c.id === lastComp) ? lastComp : (comps[0]?.id || '__new');
+  const nr = () => $('#ctNewRow').style.display = $('#ctComp').value === '__new' ? '' : 'none';
+  $('#ctComp').onchange = nr; nr(); $('#ctNew').value = '';
+  if($('#vid')) $('#vid').pause();
+  $('#clipThisDlg').showModal();
+}
+async function addToComp(cid, moments){
+  const r = await post(`/api/comps/${cid}/add`, {moments});
+  lastComp = cid; try { localStorage.setItem('cl_lastComp', cid); } catch(e){}
+  toast(`Added ${r.added} to "${r.name}"`, 4000, {label:'Open', run: () => openComps(cid)});
+}
+function momentFromPlayhead(len){
+  const t = ctMode ? ctMode.t : $('#vid').currentTime, L = Math.max(1, +len || cfg.clip_len || 10);
+  return {clip: ctMode ? ctMode.clip : cur.name, s: +Math.max(0, t - L).toFixed(2), e: +t.toFixed(2)};
+}
+async function quickClip(){ if(!cur) return; ctMode = null; await addToComp(lastComp, [momentFromPlayhead(cfg.clip_len)]).catch(e => toast(e.message)); }
+function setupClipThis(){
+  $('#ctCancel').onclick = () => $('#clipThisDlg').close();
+  $('#ctNew').onkeydown = e => { e.stopPropagation(); if(e.key === 'Enter') $('#ctAdd').click(); };
+  $('#ctLen').onkeydown = e => e.stopPropagation();
+  $('#ctAdd').onclick = async () => {
+    try {
+      let cid = $('#ctComp').value;
+      if(cid === '__new') cid = (await post('/api/comps', {name: $('#ctNew').value})).id;
+      const len = +$('#ctLen').value;
+      if(!ctMode.clips && len && len !== cfg.clip_len){ cfg = await post('/api/config', {clip_len: len}); }
+      const moments = ctMode.clips ? ctMode.clips.map(c => ({clip: c})) : [momentFromPlayhead(len)];
+      $('#clipThisDlg').close(); await addToComp(cid, moments);
+    } catch(e){ toast(e.message); }
+  };
+}
+
+// the Compilations window
+async function openComps(cid){
+  if(!cPlayer) cPlayer = rangePlayer({v:'#cVid', bar:'#cBar', fill:'#cFill', knob:'#cKnob', play:'#cPlay', time:'#cTime', fs:'#cFs'});
+  await loadComps();
+  compSel = cid && comps.some(c => c.id === cid) ? cid : (comps.some(c => c.id === compSel) ? compSel : comps[0]?.id);
+  renderComps(); if(!$('#compDlg').open) $('#compDlg').showModal();
+}
+const curComp = () => comps.find(c => c.id === compSel);
+function renderComps(){
+  $('#compList').innerHTML = `<button id="compNew">+ New compilation</button>` + comps.map(c => {
+    const L = c.moments.reduce((a, m) => a + m.e - m.s, 0);
+    return `<div class="comp${c.id === compSel ? ' view' : ''}" data-id="${c.id}"><b>${esc(c.name)}</b><div class="dim">${c.moments.length} moment${c.moments.length === 1 ? '' : 's'} · ${mmss(L)}${c.clip ? (c.stale ? ' · built, changed since' : ' · built') : ''}</div></div>`;
+  }).join('');
+  $('#compNew').onclick = async () => { const r = await post('/api/comps', {}); compSel = r.id; await loadComps(); renderComps(); $('#compName').focus(); $('#compName').select(); };
+  $('#compList').querySelectorAll('.comp').forEach(el => el.onclick = () => { compSel = el.dataset.id; cPlayer.clear(); renderComps(); });
+  const c = curComp();
+  ['#compName','#compBuild','#compDel','#cAll'].forEach(q => $(q).disabled = !c);
+  if(!c){ $('#momList').innerHTML = '<div class="dim">No compilations yet. Make one, or use ✂ Clip this in any clip or game.</div>'; $('#compTotal').textContent = ''; return; }
+  $('#compName').value = c.name;
+  const L = c.moments.reduce((a, m) => a + m.e - m.s, 0);
+  $('#compTotal').innerHTML = `${c.moments.length} moments · <b style="color:${L > 60 ? '#ff7b72' : L > 45 ? '#e8a066' : 'inherit'}">${mmss(L)}</b>${L > 60 ? ' (long for a short)' : ''}`;
+  $('#compBuild').textContent = c.clip ? (c.stale ? 'Rebuild + open' : 'Open short') : 'Build short';
+  $('#momList').innerHTML = c.moments.length ? c.moments.map((m, i) => `<div class="mom" data-i="${i}">
+      <div class="ord"><button data-a="up" title="Move up">▲</button><button data-a="down" title="Move down">▼</button></div>
+      <img loading="lazy" src="/media/thumb/${encodeURIComponent(m.clip)}?t=${((m.s + m.e) / 2).toFixed(1)}" alt="">
+      <div class="mi"><b>${i + 1}. ${esc(m.label)}</b>
+        ${m.missing ? '<div class="miss">its clip was removed from cliplock</div>' : ''}${m.also.length ? `<div class="also">also in ${m.also.map(esc).join(', ')}</div>` : ''}
+        <div class="tt"><span class="dim">in</span><button data-a="s-">−</button><input data-k="s" value="${m.s.toFixed(2)}"><button data-a="s+">+</button>
+          <span class="dim">out</span><button data-a="e-">−</button><input data-k="e" value="${m.e.toFixed(2)}"><button data-a="e+">+</button>
+          <span class="dim">${(m.e - m.s).toFixed(1)}s</span></div></div>
+      <div class="ord"><button data-a="go" title="Open its clip at this moment">↗</button><button data-a="del" title="Remove from this compilation">✕</button></div></div>`).join('')
+    : '<div class="dim">No moments yet. Use ✂ Clip this (or press C) while watching a clip or game.</div>';
+  $('#momList').querySelectorAll('.mom').forEach(el => {
+    const i = +el.dataset.i, m = c.moments[i];
+    el.onclick = e => { if(e.target.closest('button,input')) return; document.querySelectorAll('.mom').forEach(x => x.classList.toggle('view', x === el)); cPlayer.set('/media/source/' + encodeURIComponent(m.clip), m.s, m.e); };
+    el.querySelectorAll('input').forEach(inp => { inp.onkeydown = e => { e.stopPropagation(); if(e.key === 'Enter') inp.blur(); };
+      inp.onchange = () => { const v = +inp.value; if(!isNaN(v)){ m[inp.dataset.k] = Math.max(0, v); if(m.e - m.s < 0.3) m[inp.dataset.k === 's' ? 's' : 'e'] = inp.dataset.k === 's' ? m.e - 0.3 : m.s + 0.3; saveMoments(i); } }; });
+    el.querySelectorAll('button').forEach(b => b.onclick = async e => {
+      e.stopPropagation(); const a = b.dataset.a, step = e.shiftKey ? 1 / 60 : 0.1;
+      if(a === 'up' && i > 0){ [c.moments[i - 1], c.moments[i]] = [c.moments[i], c.moments[i - 1]]; return saveMoments(i - 1); }
+      if(a === 'down' && i < c.moments.length - 1){ [c.moments[i + 1], c.moments[i]] = [c.moments[i], c.moments[i + 1]]; return saveMoments(i + 1); }
+      if(a === 's-') m.s = Math.max(0, m.s - step); if(a === 's+') m.s = Math.min(m.e - 0.3, m.s + step);
+      if(a === 'e-') m.e = Math.max(m.s + 0.3, m.e - step); if(a === 'e+') m.e = m.e + step;
+      if(a && a[0] === 's' || a && a[0] === 'e' && a.length === 2) return saveMoments(i, a[0]);
+      if(a === 'del'){ c.moments.splice(i, 1); cPlayer.clear(); return saveMoments(); }
+      if(a === 'go'){ $('#compDlg').close(); cPlayer.stop(); await openClip(m.clip); seek(m.s); }
+    });
+  });
+}
+async function saveMoments(view, edge){
+  const c = curComp(); if(!c) return;
+  await post(`/api/comps/${c.id}`, {moments: c.moments.map(({id, clip, s, e}) => ({id, clip, s, e}))});
+  await loadComps(); renderComps();
+  if(view != null){
+    const el = document.querySelector(`.mom[data-i="${view}"]`), m = curComp().moments[view];
+    if(el && m){ el.classList.add('view');
+      // after nudging an edge, replay around it: from the in point, or the last 1.5s up to the out point
+      if(edge) cPlayer.set('/media/source/' + encodeURIComponent(m.clip), edge === 'e' ? Math.max(m.s, m.e - 1.5) : m.s, m.e); }
+  }
+}
+function setupComps(){
+  setupClipThis();
+  $('#compBtn').onclick = () => openComps();
+  $('#compClose').onclick = () => { cPlayer && cPlayer.stop(); $('#compDlg').close(); };
+  $('#compDlg').addEventListener('cancel', () => cPlayer && cPlayer.stop());
+  $('#compName').onkeydown = e => { e.stopPropagation(); if(e.key === 'Enter') $('#compName').blur(); };
+  $('#compName').onchange = async () => { const c = curComp(); if(!c) return; await post(`/api/comps/${c.id}`, {name: $('#compName').value}); await loadComps(); renderComps(); };
+  $('#cAll').onclick = () => {
+    const c = curComp(); if(!c || !c.moments.length) return;
+    const q = c.moments.map((m, i) => ({src: '/media/source/' + encodeURIComponent(m.clip), s: m.s, e: m.e,
+      on: () => document.querySelectorAll('.mom').forEach(x => x.classList.toggle('view', +x.dataset.i === i))}));
+    const f = q.shift(); cPlayer.set(f.src, f.s, f.e, true, q); f.on();
+  };
+  $('#compDel').onclick = async () => {
+    const c = curComp(), b = $('#compDel'); if(!c) return;
+    if(!b.dataset.arm){ b.dataset.arm = 1; b.textContent = 'Click again to delete'; setTimeout(() => { delete b.dataset.arm; b.textContent = 'Delete compilation'; }, 4000); return; }
+    delete b.dataset.arm; b.textContent = 'Delete compilation';
+    await api(`/api/comps/${c.id}`, {method:'DELETE'}); compSel = null; cPlayer.clear(); await loadComps(); renderComps();
+    toast('Deleted. A short already built from it stays in your clip list.');
+  };
+  $('#compBuild').onclick = async () => {
+    const c = curComp(); if(!c) return;
+    if(c.clip && !c.stale){ $('#compDlg').close(); cPlayer.stop(); return openClip(c.clip); }
+    try {
+      const r = await post(`/api/comps/${c.id}/build`);
+      toast(`Building "${c.name}"… it opens when ready`, 5000); $('#compDlg').close(); cPlayer.stop(); refresh();
+      const wait = setInterval(async () => {
+        const st = await api('/api/state'); if(st.busy.includes(r.clip)) return;
+        clearInterval(wait); const j = [...st.jobs].reverse().find(x => x.name === r.clip);
+        if(j && j.status === 'error') return toast('Build failed: ' + j.msg, 8000);
+        refresh(); openClip(r.clip);
+      }, 2000);
+    } catch(e){ toast(e.message); }
+  };
+}
+
 // ---------- move things: drag title / badge / captions / HP bar, saved per layout ----------
 var moving = false;
 function setupMove(){
@@ -1227,6 +1466,7 @@ document.addEventListener('keydown', e => {
   else if(k === 'q'){ trimAt('in'); }
   else if(k === 'w'){ trimAt('out'); }
   else if(k === 'm'){ mergeSel(); }
+  else if(k === 'c'){ e.shiftKey && lastComp ? quickClip() : openClipThis(); }
   else if(k === 'z' && e.shiftKey){ setZoom(1); }
   else if(e.key === 'Delete' || e.key === 'Backspace'){ e.preventDefault(); toggleCut(); }
   else if((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && activeEdge != null){ e.preventDefault(); nudgeEdge((e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 1 / 60 : 0.1)); }
