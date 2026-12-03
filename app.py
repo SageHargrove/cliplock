@@ -160,7 +160,7 @@ def get_clip(name):
     info.update(captions=shorts.read_captions(p), segments=shorts.segments_of(meta, dur), duration=dur,
                 width=w, height=h, has_audio=has_audio, stack=shorts.stack_geometry(c, w, h),
                 hp={lay: shorts.hp_geometry(c, lay, w, h) for lay in ("crop", "stack")},
-                brand={lay: shorts.brand_geometry(c, lay) for lay in ("crop", "stack")})
+                brand={lay: shorts.brand_geometry(c, lay, meta.get("title", "")) for lay in ("crop", "stack")})
     return jsonify(info)
 
 
@@ -185,6 +185,18 @@ def save_clip(name):
     if "captions" in b:
         shorts.write_captions(p, b["captions"])
     return jsonify(clip_info(cfg(), name))
+
+
+@app.get("/api/clip/<name>/geometry")
+def clip_geometry(name):
+    """Layout boxes for the live preview, recomputed after a style change or a title edit."""
+    c = cfg()
+    meta = shorts.load_meta(wd(name))
+    w, h, _, _ = shorts.probe(c, meta["source"])
+    title = request.args.get("title", meta.get("title", ""))
+    return jsonify({"stack": shorts.stack_geometry(c, w, h),
+                    "hp": {lay: shorts.hp_geometry(c, lay, w, h) for lay in ("crop", "stack")},
+                    "brand": {lay: shorts.brand_geometry(c, lay, title) for lay in ("crop", "stack")}})
 
 
 @app.post("/api/clip/<name>/render")
@@ -250,7 +262,7 @@ def set_config():
     allowed = {"inbox", "layout", "whisper_model", "max_words", "caption_upper", "caption_font", "caption_size",
                "speaker_colors", "caption_highlight", "caption_outline", "caption_outline_w", "caption_y",
                "title_font", "title_size", "title_color", "title_outline", "stack_bg", "items_rect", "items_fit", "hp_rect", "hp_height", "hp_layouts",
-               "brand_enabled", "brand_text", "brand_size", "brand_y"}
+               "brand_enabled", "brand_text", "brand_size", "brand_pos", "hp_side"}
     shorts.save_cfg({k: v for k, v in b.items() if k in allowed})
     return jsonify(cfg())
 

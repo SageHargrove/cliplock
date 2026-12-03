@@ -93,6 +93,14 @@
   .capmarks { position:absolute; left:0; right:0; bottom:3px; height:4px; pointer-events:none; }
   .capmarks i { position:absolute; height:4px; background:rgba(255,255,255,.3); border-radius:2px; }
   .tlfoot { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:8px; }
+  #settings input[type=number] { width:84px; }
+  /* style card */
+  .stabs { display:flex; gap:4px; margin-bottom:10px; flex-wrap:wrap; }
+  .stabs button { padding:4px 10px; font-size:13px; }
+  .stabs button.on { border-color:var(--acc); color:var(--acc); background:#2a2414; }
+  .spane { display:none; }
+  .spane.on { display:block; }
+  .hint { background:#2a2414; border:1px solid #5a4720; color:#f0d89a; border-radius:8px; padding:8px 10px; font-size:12.5px; margin-bottom:8px; }
   /* captions */
   .caps { max-height:38vh; overflow:auto; display:flex; flex-direction:column; gap:3px; }
   .crow { display:grid; grid-template-columns:22px 26px 58px 58px 26px 1fr 26px; gap:5px; align-items:center; padding:2px 3px; border-radius:6px; }
@@ -138,56 +146,25 @@
 
 <dialog id="settings">
   <h2 style="margin:0 0 6px">Settings</h2>
+  <div class="dim" style="margin-bottom:10px">How a short looks (captions, title, badge, layout) is in the Style card next to each clip.</div>
   <div class="row"><label>Clip folder</label><input class="grow" id="sInbox" placeholder="C:/Users/you/Videos/Statlocker/clips"></div>
-  <div class="row"><label>Layout</label>
+  <div class="row"><label>New clips</label>
     <select id="sLayout"><option value="crop">Full screen (crop)</option><option value="stack">Stack (title + gameplay + items)</option></select>
-    <span class="dim">default for new clips</span>
-    <label style="width:auto;margin-left:10px" class="dim">Whisper</label>
-    <select id="sModel"><option>base.en</option><option>small.en</option><option>medium.en</option></select></div>
+    <span class="dim">default layout</span></div>
+  <div class="row"><label>Whisper</label><select id="sModel"><option>base.en</option><option>small.en</option><option>medium.en</option></select>
+    <span class="dim">bigger = more accurate, slower</span>
+    <label class="dim" style="width:auto;margin-left:10px">words per caption</label><input type="number" id="sWords" min="1" max="6"></div>
 
-  <h4>Captions</h4>
-  <div class="row"><label>Font</label><input id="sCapFont" list="fonts" style="width:200px">
-    <label class="dim" style="width:auto">size</label><input type="number" id="sSize" min="30" max="180">
-    <label class="dim" style="width:auto">words</label><input type="number" id="sWords" min="1" max="6">
-    <label style="width:auto"><input type="checkbox" id="sUpper"> ALL CAPS</label></div>
-  <div class="row"><label>Colors</label>
-    <span class="dim">speaker 1</span><input type="color" id="sp0"><span class="dim">2</span><input type="color" id="sp1">
-    <span class="dim">3</span><input type="color" id="sp2"><span class="dim">4</span><input type="color" id="sp3">
-    <span class="dim" style="margin-left:8px">highlight</span><input type="color" id="sHl"></div>
-  <div class="row"><label>Outline</label><input type="color" id="sOut"><span class="dim">thickness</span><input type="number" id="sOutW" min="0" max="16"></div>
-  <div class="row"><label>Height</label>
-    <span class="dim">full screen</span><input type="number" id="sYcrop" step="0.01" min="0.1" max="0.9">
-    <span class="dim">stack</span><input type="number" id="sYstack" step="0.01" min="0.1" max="0.9">
-    <span class="dim">0 = top, 1 = bottom. Keep under ~0.8 so TikTok/Reels text doesn't cover it.</span></div>
-
-  <h4>Title</h4>
-  <div class="row"><label>Font</label><input id="sTFont" list="fonts" style="width:200px">
-    <span class="dim">size</span><input type="number" id="sTSize" min="40" max="240">
-    <span class="dim">fill</span><input type="color" id="sTCol"><span class="dim">outline</span><input type="color" id="sTOut"></div>
-
-  <h4>Channel badge</h4>
-  <div class="row"><label>Show</label><label style="width:auto"><input type="checkbox" id="bOn"> Logo + handle on every short</label></div>
-  <div class="row"><label>Handle</label><input id="bTxt" style="width:200px" placeholder="snairdl">
-    <span class="dim">size</span><input type="number" id="bSize" min="30" max="160"></div>
-  <div class="row"><label>Logo</label><input type="file" id="bLogo" accept="image/png,image/jpeg,image/webp" style="max-width:260px">
-    <span class="dim" id="bLogoState"></span></div>
-  <div class="row"><label>Height</label><span class="dim">full screen</span><input type="number" id="bYcrop" step="0.01" min="0.05" max="0.9">
-    <span class="dim">stack</span><input type="number" id="bYstack" step="0.01" min="0.05" max="0.9"></div>
-
-  <h4>Stack layout</h4>
-  <div class="row"><label>Background</label><select id="sBg"><option value="black">Black bars</option><option value="blur">Blurred gameplay</option></select>
-    <label class="dim" style="width:auto;margin-left:10px">Items</label><select id="sFit"><option value="stretch">Stretch to fill the bottom</option><option value="fit">Keep icon shape</option></select></div>
+  <h4>Screen regions (advanced)</h4>
   <div class="row"><label>Items box</label>
     <span class="dim">x</span><input type="number" id="rx" step="0.005"><span class="dim">y</span><input type="number" id="ry" step="0.005">
-    <span class="dim">w</span><input type="number" id="rw" step="0.005"><span class="dim">h</span><input type="number" id="rh" step="0.005">
-    </div>
+    <span class="dim">w</span><input type="number" id="rw" step="0.005"><span class="dim">h</span><input type="number" id="rh" step="0.005"></div>
   <div class="row"><label>HP bar box</label>
     <span class="dim">x</span><input type="number" id="hx" step="0.005"><span class="dim">y</span><input type="number" id="hy" step="0.005">
     <span class="dim">w</span><input type="number" id="hw" step="0.005"><span class="dim">h</span><input type="number" id="hh" step="0.005">
     <span class="dim">size</span><input type="number" id="hsz" min="120" max="900" step="10"></div>
-  <div class="row"><label>Show HP in</label><label style="width:auto"><input type="checkbox" id="hpCrop"> Full screen</label><label style="width:auto"><input type="checkbox" id="hpStack"> Stack</label></div>
   <div class="row"><button id="previewBox">Check boxes on current clip</button></div>
-  <div class="dim">Boxes are fractions of the screen. Pause a clip on a frame where your items and HP show, then check: yellow lines every 5%, red box = items, cyan box = HP bar.</div>
+  <div class="dim">Fractions of the screen. Pause a clip on a frame where your items and HP show, then check: yellow lines every 5%, red box = items, cyan box = HP bar.</div>
   <img id="gridImg" alt="">
   <div class="actions" style="margin-top:14px;justify-content:flex-end">
     <button id="sCancel">Close</button><button class="primary" id="sSave">Save settings</button></div>
@@ -298,6 +275,38 @@ function renderMain(){
           <span class="dim" id="status"></span>
         </div>
       </div>
+      <div class="card"><h3>Style <span class="dim">applies to every short, saves as you change it</span></h3>
+        <div class="stabs"><button data-p="cap" class="on">Captions</button><button data-p="ttl">Title</button><button data-p="brand">Badge</button><button data-p="lay">Layout</button></div>
+        <div class="spane on" data-p="cap">
+          <div class="row"><label>Font</label><input id="sCapFont" list="fonts" style="width:180px"><span class="dim">size</span><input type="number" id="sSize" min="30" max="180">
+            <label style="width:auto"><input type="checkbox" id="sUpper"> ALL CAPS</label></div>
+          <div class="row"><label>Speakers</label><span class="dim">1</span><input type="color" id="sp0"><span class="dim">2</span><input type="color" id="sp1">
+            <span class="dim">3</span><input type="color" id="sp2"><span class="dim">4</span><input type="color" id="sp3">
+            <span class="dim" style="margin-left:8px">highlight</span><input type="color" id="sHl"></div>
+          <div class="row"><label>Outline</label><input type="color" id="sOut"><span class="dim">thickness</span><input type="number" id="sOutW" min="0" max="16"></div>
+          <div class="row"><label>Height</label><span class="dim">full screen</span><input type="number" id="sYcrop" step="0.01" min="0.1" max="0.9">
+            <span class="dim">stack</span><input type="number" id="sYstack" step="0.01" min="0.1" max="0.9"><span class="dim">keep under ~0.8</span></div>
+        </div>
+        <div class="spane" data-p="ttl">
+          <div class="row"><label>Font</label><input id="sTFont" list="fonts" style="width:180px"><span class="dim">size</span><input type="number" id="sTSize" min="40" max="240"></div>
+          <div class="row"><label>Colors</label><span class="dim">fill</span><input type="color" id="sTCol"><span class="dim">outline</span><input type="color" id="sTOut"></div>
+          <div class="dim">The title text itself is per clip, in the Clip card above.</div>
+        </div>
+        <div class="spane" data-p="brand">
+          <div class="hint" id="bHint">No logo yet, so the badge is text only. Download the Twitch "Glitch" logo PNG from Twitch's brand assets page and upload it here.</div>
+          <div class="row"><label>Show</label><label style="width:auto"><input type="checkbox" id="bOn"> Logo + handle on every short</label></div>
+          <div class="row"><label>Handle</label><input id="bTxt" style="width:160px" placeholder="snairdl"><span class="dim">size</span><input type="number" id="bSize" min="30" max="160"></div>
+          <div class="row"><label>Position</label><select id="bPos"><option value="under_title">Under the title</option><option value="above_captions">Just above captions</option></select></div>
+          <div class="row"><label>Logo</label><input type="file" id="bLogo" accept="image/png,image/jpeg,image/webp" style="max-width:240px"><span class="dim" id="bLogoState"></span></div>
+        </div>
+        <div class="spane" data-p="lay">
+          <div class="row"><label>Stack</label><span class="dim">background</span><select id="sBg"><option value="black">Black bars</option><option value="blur">Blurred gameplay</option></select>
+            <span class="dim">items</span><select id="sFit"><option value="stretch">Stretch to fill</option><option value="fit">Keep icon shape</option></select></div>
+          <div class="row"><label>HP bar</label><label style="width:auto"><input type="checkbox" id="hpCrop"> Full screen</label><label style="width:auto"><input type="checkbox" id="hpStack"> Stack</label>
+            <span class="dim">side</span><select id="hpSide"><option value="right">Right</option><option value="left">Left</option></select></div>
+          <div class="dim">Item and HP box positions are under Settings &gt; Screen regions.</div>
+        </div>
+      </div>
       <div class="card"><h3>Captions <span class="dim">checkbox = show on video · click text to jump there · colored number = who's talking, click / right-click to switch</span></h3>
         <div class="caps" id="caps"></div>
         <div class="actions" style="margin-top:8px"><button id="addCap">+ Caption here</button><button id="splitCap">Split caption here</button>
@@ -328,7 +337,7 @@ function renderMain(){
     </div>
   </div>`;
   $('#title').value = cur.title || ''; $('#layout').value = cur.layout || cfg.layout; $('#norm').checked = !!cur.normalize;
-  $('#title').oninput = () => { markDirty('title'); updateOverlay(); };
+  $('#title').oninput = () => { markDirty('title'); updateOverlay(); clearTimeout(window._tg); window._tg = setTimeout(refreshGeometry, 350); };
   $('#layout').onchange = () => { markDirty(); applyLayout(); };
   $('#norm').onchange = markDirty;
   $('#tSrc').onclick = () => { tab='source'; setTab(); };
@@ -362,6 +371,7 @@ function renderMain(){
   $('#vol').oninput = e => { const v = +e.target.value/100; selected().forEach(g => { if(g.keep) g.vol = v; }); $('#volLab').textContent = e.target.value + '%'; markDirty('vol'); renderTimeline(); };
   setTool(tool);
   setupTimeline();
+  setupStyle();
   $('#vid').src = `/media/source/${enc()}`; ['#bgv','#itv','#hpv'].forEach(x => $(x).src = $('#vid').src);
   setTab(); renderCaps(); resetHistory(); renderTimeline(); updateStatus();
 }
@@ -684,24 +694,67 @@ document.addEventListener('keydown', e => {
 });
 window.addEventListener('beforeunload', e => { if(dirty && !window.pywebview){ e.preventDefault(); e.returnValue = ''; } });
 
-// ---------- settings ----------
+// ---------- style (global, edited next to the clip, saved as you go) ----------
 const hex = v => '#' + v; const unhex = v => v.slice(1).toUpperCase();
-function openSettings(){
+function fillStyle(){
   const c = cfg;
-  $('#sInbox').value = c.inbox || ''; $('#sLayout').value = c.layout; $('#sModel').value = c.whisper_model;
-  $('#sCapFont').value = c.caption_font; $('#sSize').value = c.caption_size; $('#sWords').value = c.max_words; $('#sUpper').checked = !!c.caption_upper;
+  $('#sCapFont').value = c.caption_font; $('#sSize').value = c.caption_size; $('#sUpper').checked = !!c.caption_upper;
   const sc = c.speaker_colors || ['FFFFFF','5CE1E6','FF8FB1','B9F27C']; [0,1,2,3].forEach(i => $('#sp'+i).value = hex(sc[i] || 'FFFFFF'));
   $('#sHl').value = hex(c.caption_highlight); $('#sOut').value = hex(c.caption_outline); $('#sOutW').value = c.caption_outline_w;
   const cy = typeof c.caption_y === 'object' ? c.caption_y : {crop:c.caption_y, stack:c.caption_y};
   $('#sYcrop').value = cy.crop; $('#sYstack').value = cy.stack;
   $('#sTFont').value = c.title_font; $('#sTSize').value = c.title_size; $('#sTCol').value = hex(c.title_color); $('#sTOut').value = hex(c.title_outline);
-  $('#bOn').checked = !!c.brand_enabled; $('#bTxt').value = c.brand_text || ''; $('#bSize').value = c.brand_size || 64;
-  const by = c.brand_y || {}; $('#bYcrop').value = by.crop ?? 0.30; $('#bYstack').value = by.stack ?? 0.175;
-  $('#bLogoState').textContent = c.brand_logo ? 'current: ' + c.brand_logo : 'no logo yet (text only)';
+  $('#bOn').checked = !!c.brand_enabled; $('#bTxt').value = c.brand_text || ''; $('#bSize').value = c.brand_size || 64; $('#bPos').value = c.brand_pos || 'under_title';
+  const hasLogo = cur && cur.brand && (cur.brand.crop?.logo || cur.brand.stack?.logo);
+  $('#bHint').style.display = hasLogo ? 'none' : ''; $('#bLogoState').textContent = hasLogo ? 'current: ' + c.brand_logo : '';
   $('#sBg').value = c.stack_bg || 'black'; $('#sFit').value = c.items_fit || 'stretch';
+  const hl = c.hp_layouts || []; $('#hpCrop').checked = hl.includes('crop'); $('#hpStack').checked = hl.includes('stack'); $('#hpSide').value = c.hp_side || 'right';
+}
+function styleBody(){
+  return { caption_font:$('#sCapFont').value.trim() || 'Arial Black', caption_size:+$('#sSize').value, caption_upper:$('#sUpper').checked,
+    speaker_colors:[0,1,2,3].map(i => unhex($('#sp'+i).value)), caption_highlight:unhex($('#sHl').value),
+    caption_outline:unhex($('#sOut').value), caption_outline_w:+$('#sOutW').value,
+    caption_y:{crop:+$('#sYcrop').value, stack:+$('#sYstack').value},
+    title_font:$('#sTFont').value.trim() || 'Impact', title_size:+$('#sTSize').value, title_color:unhex($('#sTCol').value), title_outline:unhex($('#sTOut').value),
+    brand_enabled:$('#bOn').checked, brand_text:$('#bTxt').value.trim(), brand_size:+$('#bSize').value, brand_pos:$('#bPos').value,
+    stack_bg:$('#sBg').value, items_fit:$('#sFit').value, hp_side:$('#hpSide').value,
+    hp_layouts:[...($('#hpCrop').checked ? ['crop'] : []), ...($('#hpStack').checked ? ['stack'] : [])] };
+}
+async function saveStyle(){
+  try { cfg = await post('/api/config', styleBody()); await refreshGeometry(); refresh(); }
+  catch(e){ toast('Style not saved: ' + e.message); }
+}
+async function refreshGeometry(){
+  if(!cur) return;
+  const g = await api(`/api/clip/${enc()}/geometry?title=${encodeURIComponent($('#title')?.value ?? '')}`);
+  Object.assign(cur, g); applyLayout();
+  const hasLogo = cur.brand && (cur.brand.crop?.logo || cur.brand.stack?.logo); if($('#bHint')) $('#bHint').style.display = hasLogo ? 'none' : '';
+}
+function setupStyle(){
+  document.querySelectorAll('.stabs button').forEach(b => b.onclick = () => {
+    document.querySelectorAll('.stabs button').forEach(x => x.classList.toggle('on', x === b));
+    document.querySelectorAll('.spane').forEach(x => x.classList.toggle('on', x.dataset.p === b.dataset.p));
+  });
+  fillStyle();
+  document.querySelectorAll('.spane input:not([type=file]), .spane select').forEach(el => {
+    el.addEventListener(el.type === 'color' || el.tagName === 'SELECT' || el.type === 'checkbox' ? 'change' : 'input',
+      () => { clearTimeout(window._st); window._st = setTimeout(saveStyle, 350); });
+  });
+  $('#bLogo').onchange = async e => {
+    const f = e.target.files[0]; if(!f) return;
+    const fd = new FormData(); fd.append('file', f);
+    try { cfg = await api('/api/brand-logo', {method:'POST', body:fd}); window._logoV = Date.now(); toast('Logo saved'); await refreshGeometry(); fillStyle(); refresh(); }
+    catch(err){ toast(err.message); }
+  };
+}
+
+// ---------- app settings ----------
+function openSettings(){
+  const c = cfg;
+  $('#sInbox').value = c.inbox || ''; $('#sLayout').value = c.layout; $('#sModel').value = c.whisper_model; $('#sWords').value = c.max_words;
   const r = c.items_rect || [0.005, 0.86, 0.27, 0.135]; ['rx','ry','rw','rh'].forEach((id, i) => $('#'+id).value = r[i]);
   const hr = c.hp_rect || [0.2083, 0.6157, 0.1042, 0.2639]; ['hx','hy','hw','hh'].forEach((id, i) => $('#'+id).value = hr[i]);
-  $('#hsz').value = c.hp_height || 360; const hl = c.hp_layouts || []; $('#hpCrop').checked = hl.includes('crop'); $('#hpStack').checked = hl.includes('stack');
+  $('#hsz').value = c.hp_height || 360;
   $('#gridImg').style.display = 'none';
   $('#settings').showModal();
 }
@@ -714,28 +767,11 @@ $('#previewBox').onclick = () => {
   const t = $('#vid') ? $('#vid').currentTime : 3;
   const img = $('#gridImg'); img.style.display = 'block'; img.src = `/api/frame/${enc()}?t=${t.toFixed(2)}&rect=${encodeURIComponent(JSON.stringify(rect()))}&hp=${encodeURIComponent(JSON.stringify(hpRect()))}&v=${Date.now()}`;
 };
-$('#bLogo').onchange = async e => {
-  const f = e.target.files[0]; if(!f) return;
-  const fd = new FormData(); fd.append('file', f);
-  try { cfg = await api('/api/brand-logo', {method:'POST', body:fd}); window._logoV = Date.now(); $('#bLogoState').textContent = 'current: ' + cfg.brand_logo; toast('Logo saved'); if(cur) await openClip(cur.name, true); }
-  catch(err){ toast(err.message); }
-};
 $('#sSave').onclick = async () => {
   const body = { inbox:$('#sInbox').value.trim().replace(/^"|"$/g, ''), layout:$('#sLayout').value, whisper_model:$('#sModel').value,
-    caption_font:$('#sCapFont').value.trim() || 'Arial Black', caption_size:+$('#sSize').value, max_words:+$('#sWords').value, caption_upper:$('#sUpper').checked,
-    speaker_colors:[0,1,2,3].map(i => unhex($('#sp'+i).value)), caption_highlight:unhex($('#sHl').value),
-    caption_outline:unhex($('#sOut').value), caption_outline_w:+$('#sOutW').value,
-    caption_y:{crop:+$('#sYcrop').value, stack:+$('#sYstack').value},
-    title_font:$('#sTFont').value.trim() || 'Impact', title_size:+$('#sTSize').value, title_color:unhex($('#sTCol').value), title_outline:unhex($('#sTOut').value),
-    stack_bg:$('#sBg').value, items_fit:$('#sFit').value, items_rect:rect(),
-    brand_enabled:$('#bOn').checked, brand_text:$('#bTxt').value.trim(), brand_size:+$('#bSize').value,
-    brand_y:{crop:+$('#bYcrop').value, stack:+$('#bYstack').value},
-    hp_rect:hpRect(), hp_height:+$('#hsz').value, hp_layouts:[...($('#hpCrop').checked ? ['crop'] : []), ...($('#hpStack').checked ? ['stack'] : [])] };
-  try {
-    cfg = await post('/api/config', body); toast('Settings saved'); $('#settings').close();
-    if(cur){ if(dirty) await save(); await openClip(cur.name, true); }
-    refresh();
-  } catch(e){ toast(e.message); }
+    max_words:+$('#sWords').value, items_rect:rect(), hp_rect:hpRect(), hp_height:+$('#hsz').value };
+  try { cfg = await post('/api/config', body); toast('Settings saved'); $('#settings').close(); await refreshGeometry(); refresh(); }
+  catch(e){ toast(e.message); }
 };
 
 // desktop app: keep the window told about unsaved changes, and let it ask before closing

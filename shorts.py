@@ -53,16 +53,19 @@ DEFAULTS = {
     # HP bar, overlaid on the left edge of the gameplay (keeps its shape)
     "hp_rect": [0.2083, 0.6157, 0.1042, 0.2639],
     "hp_height": 360,
-    "hp_layouts": ["stack", "crop"],
+    "hp_layouts": ["crop"],           # stack already shows most of the bar at the gameplay's left edge
+    "hp_side": "right",
     # channel badge: optional logo image + handle text on every short
     "brand_enabled": True,
     "brand_text": "snairdl",
     "brand_logo": "brand_logo.png",
     "brand_size": 64,
-    "brand_y": {"crop": 0.30, "stack": 0.175},
+    "brand_pos": "under_title",       # under_title | above_captions
 }
 
 VIDEO_EXT = {".mp4", ".mkv", ".mov", ".webm"}
+# keep ffmpeg/ffprobe from flashing console windows when the app runs without a console (pythonw)
+NOWIN = {"creationflags": 0x08000000} if sys.platform.startswith("win") else {}
 BASE = Path(__file__).resolve().parent
 _MODEL = {}
 
@@ -95,7 +98,7 @@ def save_cfg(updates, path=None):
 
 def probe(cfg, path):
     r = subprocess.run([cfg["ffprobe"], "-v", "error", "-show_entries", "stream=codec_type,width,height:format=duration",
-                        "-of", "json", str(path)], capture_output=True, text=True, check=True)
+                        "-of", "json", str(path)], capture_output=True, text=True, check=True, **NOWIN)
     d = json.loads(r.stdout)
     v = next(s for s in d["streams"] if s.get("codec_type") == "video")
     has_audio = any(s.get("codec_type") == "audio" for s in d["streams"])
@@ -284,7 +287,7 @@ def build_ass(cfg, caps, title, duration, layout):
         f"Style: Brand,{cfg['caption_font']},40,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,4,2,5,0,0,0,1",
         "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
-    bg = brand_geometry(cfg, layout)
+    bg = brand_geometry(cfg, layout, title)
     if bg and bg["text"]:
         pos = f"\\an5\\pos(540,{bg['y']})" if bg["centered"] else f"\\an4\\pos({bg['text_x']},{bg['y']})"
         lines.append(f"Dialogue: 2,{ass_time(0)},{ass_time(duration)},Brand,,0,0,0,,{{{pos}\\fs{bg['font_size']}}}"
@@ -334,7 +337,7 @@ def stack_geometry(cfg, w, h):
 
 def image_size(cfg, path):
     r = subprocess.run([cfg["ffprobe"], "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
-                        "-of", "json", str(path)], capture_output=True, text=True)
+                        "-of", "json", str(path)], capture_output=True, text=True, **NOWIN)
     try:
         s = json.loads(r.stdout)["streams"][0]
         return int(s["width"]), int(s["height"])
@@ -348,15 +351,32 @@ def brand_logo_path(cfg):
     return p if cfg.get("brand_logo") and p.exists() else None
 
 
-def brand_geometry(cfg, layout):
+def title_lines(cfg, title):
+    if not title.strip():
+        return 0
+    per_line = max(1, int(1000 / (cfg["title_size"] * 0.56)))   # rough chars per line for a bold condensed font
+    return -(-len(title.strip()) // per_line)
+
+
+def brand_geometry(cfg, layout, title=""):
     """Logo + handle badge, centered. Text width is estimated (wide bold font), close enough to center the pair."""
     text = (cfg.get("brand_text") or "").strip()
     logo = brand_logo_path(cfg)
     if not cfg.get("brand_enabled") or not (text or logo):
         return None
-    by = cfg.get("brand_y") or {}
-    y = int(1920 * (by.get(layout, 0.2) if isinstance(by, dict) else by))
     size = int(cfg.get("brand_size", 64))
+    if cfg.get("brand_pos") == "above_captions":
+        cy_cfg = cfg["caption_y"]
+        cy = 1920 * (cy_cfg.get(layout, 0.68) if isinstance(cy_cfg, dict) else cy_cfg)
+        y = int(cy - cfg["caption_size"] * 1.1 - size / 2)
+    else:
+        n = title_lines(cfg, title)
+        if n:
+            y = int(cfg["title_y"] + n * cfg["title_size"] * 1.05 + 24 + size / 2)
+        elif layout == "stack":
+            y = int(cfg["game_panel_y"] / 2)
+        else:
+            y = int(1920 * 0.11)
     fs = int(size * 0.8)
     tw = int(len(text) * fs * 0.68) if text else 0
     lw = lh = 0
@@ -385,7 +405,8 @@ def hp_geometry(cfg, layout, w, h):
         y = geo["gy"] + geo["gh"] - oh - 20
     else:
         y = int(1920 * 0.46)
-    return {"x": 20, "y": y, "w": ow, "h": oh, "src": src}
+    x = 1080 - ow - 20 if cfg.get("hp_side", "right") == "right" else 20
+    return {"x": x, "y": y, "w": ow, "h": oh, "src": src}
 
 
 def layout_graph(cfg, layout, w, h, inp):
@@ -467,7 +488,7 @@ def render(cfg, name, log=print):
         g.append("".join(f"[v{i}]" for i in range(len(ks))) + f"concat=n={len(ks)}:v=1:a=0[vc]")
     g += layout_graph(cfg, layout, w, h, "vc")
     inputs = ["-i", str(src.resolve())]
-    bg = brand_geometry(cfg, layout)
+    bg = brand_geometry(cfg, layout, meta.get("title", ""))
     if bg and bg["logo"]:
         lg = bg["logo"]
         inputs += ["-loop", "1", "-i", str(brand_logo_path(cfg))]
@@ -484,7 +505,7 @@ def render(cfg, name, log=print):
     cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
             str(out)]
     log(f"rendering {name} ({layout}, {length:.1f}s, {len(ks)} part(s))")
-    subprocess.run(cmd, check=True, cwd=wd)   # cwd so the ass filter gets a plain relative path on Windows
+    subprocess.run(cmd, check=True, cwd=wd, **NOWIN)   # cwd so the ass filter gets a plain relative path on Windows
     meta["rendered"] = stamp(wd, cfg)
     save_meta(wd, meta)
     return out
@@ -502,7 +523,7 @@ def grid_frame(cfg, src, out, at=None):
         grid += f",drawbox=x=iw*{hr[0]}:y=ih*{hr[1]}:w=iw*{hr[2]}:h=ih*{hr[3]}:color=cyan:t=4"
     t = at if at is not None else min(dur / 2, 5)
     subprocess.run([cfg["ffmpeg"], "-y", "-v", "error", "-ss", f"{t:.2f}", "-i", str(src), "-frames:v", "1",
-                    "-vf", grid, str(out)], check=True)
+                    "-vf", grid, str(out)], check=True, **NOWIN)
     return out
 
 
