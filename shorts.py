@@ -56,7 +56,11 @@ DEFAULTS = {
     "items_max_w": 1000,
     "items_max_h": 330,
     "items_gap": 20,
-    "items_fit": "stretch",           # stretch (fill the bottom) | fit (keep icon shape)
+    "items_fit": "stretch",
+    # stat-spikes HUD mod (gun / spirit / health): its own box, shown left of the items when they keep their shape.
+    # Empty = no spikes. In the shop the row moves up by spikes_shop_dy.
+    "spikes_rect": [],
+    "spikes_shop_dy": -0.0278,           # stretch (fill the bottom) | fit (keep icon shape)
     # HP bar, overlaid on the left edge of the gameplay (keeps its shape)
     "hp_rect": [0.2083, 0.6157, 0.1042, 0.2639],
     "hp_height": 360,
@@ -73,7 +77,7 @@ DEFAULTS = {
     # In the shop the bottom-left panel doesn't move as one piece: each row moves its own amount (1080p, with the
     # stat-spikes HUD mod): spikes up 30 px, souls row up 50, item rows up 40. Bands: [top, bottom, shift] as screen-height
     # fractions in the normal view; anything in the items box below the bands uses shop_items_dy.
-    "shop_bands": [[0.0, 0.7972, -0.0278], [0.7972, 0.8074, None], [0.8074, 0.8704, -0.0454]],
+    "shop_bands": [[0.0, 0.8704, -0.0454]],   # souls row (the item rows below it use shop_items_dy)
     # (None = a thin gap between rows where both neighbours are taken in the shop view; it repeats a clean row just above)
     "shop_items_dy": -0.0370,
 }
@@ -929,10 +933,20 @@ def stack_geometry(cfg, w, h):
             iy = gy + gh
             geo["items"] = {"x": 0, "y": iy, "w": 1080, "h": (1920 - iy) // 2 * 2, "src": src}
         else:
-            s = min(cfg["items_max_w"] / iw_, cfg["items_max_h"] / ih_)
+            sr = cfg.get("spikes_rect") or []
+            sw_, sh_ = (w * sr[2], h * sr[3]) if len(sr) == 4 else (0, 0)
+            gap = 24 if sw_ else 0
+            # one shared scale so spikes and items keep their in-game size relative to each other
+            s = min((cfg["items_max_w"] - gap) / (iw_ + sw_), cfg["items_max_h"] / ih_)
             ow, oh = int(iw_ * s) // 2 * 2, int(ih_ * s) // 2 * 2
-            geo["items"] = {"x": (1080 - ow) // 2, "y": min(gy + gh + cfg["items_gap"], 1920 - oh - 10), "w": ow,
-                            "h": oh, "src": src}
+            pw, phh = int(sw_ * s) // 2 * 2, int(sh_ * s) // 2 * 2
+            x0 = (1080 - (pw + gap + ow)) // 2
+            y = min(gy + gh + cfg["items_gap"], 1920 - oh - 10)
+            geo["items"] = {"x": x0 + pw + gap, "y": y, "w": ow, "h": oh, "src": src}
+            if pw:
+                geo["spikes"] = {"x": x0, "y": y + (oh - phh) // 2, "w": pw, "h": phh,
+                                 "src": [int(w * sr[0]), int(h * sr[1]), int(sw_), int(sh_)],
+                                 "shop_dy": int(round(h * cfg.get("spikes_shop_dy", -0.0278)))}
     return geo
 
 
@@ -1041,7 +1055,9 @@ def layout_graph(cfg, layout, w, h, inp, shop=()):
                [f"[base][hpv]overlay={hp['x']}:{hp['y']}{hp_on}[o]", "[o]null[pre]"]
     geo = stack_geometry(cfg, w, h)
     shop_items = bool(in_shop and geo["items"])
-    g = [f"[{inp}]split={3 + bool(hp) + shop_items}[la][lb][lc]{'[lh]' if hp else ''}{'[ls]' if shop_items else ''}"]
+    sp = geo.get("spikes")
+    g = [f"[{inp}]split={3 + bool(hp) + shop_items + bool(sp)}[la][lb][lc]{'[lh]' if hp else ''}"
+         f"{'[ls]' if shop_items else ''}{'[lsp]' if sp else ''}"]
     if cfg.get("stack_bg") == "blur":
         g.append("[la]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=30:3,"
                  "eq=brightness=-0.28,setsar=1[bg]")
@@ -1084,6 +1100,15 @@ def layout_graph(cfg, layout, w, h, inp, shop=()):
             last = "t2s"
     else:
         g.append("[lc]nullsink")
+    if sp:
+        px, py, pw, ph_ = sp["src"]
+        crop = f"crop={pw}:{ph_}:{px}:{py}"
+        if in_shop:   # the spikes row jumps up while the shop is open: read it from there during those times
+            shop_y = max(0, py + sp["shop_dy"])
+            crop = f"crop={pw}:{ph_}:{px}:'if({in_shop},{shop_y},{py})'"
+        g.append(f"[lsp]{crop},scale={sp['w']}:{sp['h']},setsar=1[spk]")
+        g.append(f"[{last}][spk]overlay={sp['x']}:{sp['y']}[t2p]")
+        last = "t2p"
     if hp:
         g += hp_chain
         g.append(f"[{last}][hpv]overlay={hp['x']}:{hp['y']}{hp_on}[t3]")
@@ -1128,7 +1153,7 @@ def stamp(wd, cfg=None):
     meta = load_meta(wd)
     meta.pop("rendered", None)
     style = {k: (cfg or load_cfg()).get(k) for k in DEFAULTS if k.startswith(("caption", "title", "speaker", "stack",
-                                                                               "items", "game", "hp", "brand", "shop", "positions"))}
+                                                                               "items", "game", "hp", "brand", "shop", "positions", "spikes"))}
     blob = json.dumps([read_captions(wd), meta, style, read_shop(wd)], sort_keys=True).encode()
     return hashlib.sha1(blob).hexdigest()
 
@@ -1203,6 +1228,9 @@ def grid_frame(cfg, src, out, at=None):
     rect = cfg.get("items_rect")
     if rect:
         grid += f",drawbox=x=iw*{rect[0]}:y=ih*{rect[1]}:w=iw*{rect[2]}:h=ih*{rect[3]}:color=red:t=4"
+    sr = cfg.get("spikes_rect")
+    if sr and len(sr) == 4:
+        grid += f",drawbox=x=iw*{sr[0]}:y=ih*{sr[1]}:w=iw*{sr[2]}:h=ih*{sr[3]}:color=lime:t=4"
     hr = cfg.get("hp_rect")
     if hr:
         grid += f",drawbox=x=iw*{hr[0]}:y=ih*{hr[1]}:w=iw*{hr[2]}:h=ih*{hr[3]}:color=cyan:t=4"
