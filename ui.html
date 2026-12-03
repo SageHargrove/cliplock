@@ -64,11 +64,9 @@
   .panel > video { inset:0; width:100%; height:100%; object-fit:cover; }
   #items > video, #hp > video { object-fit:fill; inset:auto; }
   #hp { z-index:2; }
-  #items2 { position:absolute; left:0; right:0; top:0; overflow:hidden; display:none; z-index:1; }
-  #items.shop #items2, #items.shop #items3 { display:block; }
-  #items3 { position:absolute; left:0; top:0; overflow:hidden; display:none; z-index:2; }
-  #items3 > video { position:absolute; object-fit:fill; }
-  #items2 > video { position:absolute; object-fit:fill; }
+  .band { position:absolute; left:0; right:0; top:0; overflow:hidden; display:none; z-index:1; }
+  #items.shop .band { display:block; }
+  .band > video { position:absolute; object-fit:fill; max-width:none; max-height:none; }
   #bgv { inset:0; width:100%; height:100%; object-fit:cover; filter:blur(14px) brightness(.7); transform:scale(1.08); }
   .brand { position:absolute; z-index:3; pointer-events:none; display:none; align-items:center; white-space:nowrap; }
   .brand img { display:block; }
@@ -324,7 +322,8 @@
     <span class="dim">w</span><input type="number" id="hw" step="0.005"><span class="dim">h</span><input type="number" id="hh" step="0.005">
     <span class="dim">size</span><input type="number" id="hsz" min="120" max="900" step="10"></div>
   <div class="row"><label>Shop shift</label><input type="number" id="shopDy" step="0.002" min="-0.1" max="0.1"><span class="dim">item rows</span>
-    <span class="dim" style="margin-left:8px">souls row</span><input type="number" id="shopTrim" step="0.001" min="-0.1" max="0.1"><span class="dim">how far each moves up in the shop</span></div>
+    <input type="number" id="shopB0" step="0.001" min="-0.1" max="0.1"><span class="dim">spikes</span>
+    <input type="number" id="shopB1" step="0.001" min="-0.1" max="0.1"><span class="dim">souls · how far each moves in the shop</span></div>
   <div class="row"><button id="previewBox">Check boxes on current clip</button></div>
   <div class="dim">Fractions of the screen. Pause a clip on a frame where your items and HP show, then check: yellow lines every 5%, red box = items, cyan box = HP bar.</div>
   <img id="gridImg" alt="">
@@ -510,7 +509,7 @@ function renderMain(){
       <div class="phone" id="phone">
         <video id="bgv" muted playsinline preload="auto"></video>
         <div class="panel" id="game"><video id="vid" playsinline preload="auto"></video></div>
-        <div class="panel" id="items"><video id="itv" muted playsinline preload="auto"></video><div id="items2"><video id="itv2" muted playsinline preload="auto"></video></div><div id="items3"><video id="itv3" muted playsinline preload="auto"></video></div></div>
+        <div class="panel" id="items"><video id="itv" muted playsinline preload="auto"></video><div class="band" id="items2"><video id="itv2" muted playsinline preload="auto"></video></div><div class="band" id="items3"><video id="itv3" muted playsinline preload="auto"></video></div><div class="band" id="items4"><video id="itv4" muted playsinline preload="auto"></video></div></div>
         <div class="panel" id="hp"><video id="hpv" muted playsinline preload="auto"></video></div>
         <div class="ov ttl" id="ttl"></div>
         <div id="brand" class="brand"><img id="brandImg" alt=""><span id="brandTxt"></span></div>
@@ -655,7 +654,7 @@ function renderMain(){
     $('#compInfo').textContent = 'Built from a compilation. Change, reorder or trim its moments there, then rebuild (that resets caption edits made here).';
     $('#compEdit').onclick = () => openComps(cur.comp);
   }
-  $('#vid').src = `/media/source/${enc()}`; ['#bgv','#itv','#itv2','#itv3','#hpv'].forEach(x => $(x).src = $('#vid').src);
+  $('#vid').src = `/media/source/${enc()}`; ['#bgv','#itv','#itv2','#itv3','#itv4','#hpv'].forEach(x => $(x).src = $('#vid').src);
   setTab(); renderCaps(); resetHistory(); renderTimeline(); updateStatus();
   if(cur.shop == null) pollShop(cur.name);
 }
@@ -710,7 +709,7 @@ function updatePlayer(t){
   $('#pctl').style.display = tab === 'source' ? '' : 'none';
 }
 
-function slaves(){ return ['#bgv','#itv','#itv2','#itv3','#hpv'].map(s => $(s)).filter(x => x && x.style.display !== 'none' && x.parentElement.style.display !== 'none' && !((x.id === 'itv2' || x.id === 'itv3') && !$('#items').classList.contains('shop'))); }
+function slaves(){ return ['#bgv','#itv','#itv2','#itv3','#itv4','#hpv'].map(s => $(s)).filter(x => x && x.style.display !== 'none' && x.parentElement.style.display !== 'none' && !(/^itv[234]$/.test(x.id) && !$('#items').classList.contains('shop'))); }
 function togglePlay(){ const v = $('#vid'); if(tab!=='source') return; ensureAudio(); v.paused ? v.play() : v.pause(); }
 function seek(t){ const v = $('#vid'); v.currentTime = Math.max(0, Math.min(cur.duration || 1e9, t)); }
 
@@ -752,18 +751,27 @@ function applyLayout(){
       Object.assign(items.style, {display:'', left:(it.x*k)+'px', top:(it.y*k)+'px', width:(it.w*k)+'px', height:(it.h*k)+'px'});
       const zx = (it.w*k) / sw, zy = (it.h*k) / sh;
       Object.assign(iv.style, {width:(cur.width*zx)+'px', height:(cur.height*zy)+'px', left:(-sx*zx)+'px', top:(-sy*zy)+'px'});
-      // shop: item rows shift by shop_items_dy, the souls row above them by shop_top_dy (drawn by #items2)
-      const H0 = cur.height, ys = Math.floor(H0 * (cfg.shop_split ?? 0.8704)), h1 = Math.max(0, Math.min(sh, ys - sy));
-      const dt = Math.round(H0 * (cfg.shop_top_dy ?? -0.0296)), di = Math.round(H0 * (cfg.shop_items_dy ?? -0.037));
+      // shop: each row moves its own amount. The item rows use shop_items_dy (#itv); rows listed in shop_bands are
+      // drawn on top at their own shift (#items2, #items3), same as the renderer.
+      const H0 = cur.height, di = Math.round(H0 * (cfg.shop_items_dy ?? -0.037));
       iv.dataset.top = -sy*zy; iv.dataset.shopTop = -(sy + di)*zy;
-      const i2 = $('#items2'), v2 = $('#itv2');
-      i2.style.height = (h1 > 0 && h1 < sh ? h1*zy : 0) + 'px';
-      Object.assign(v2.style, {width:(cur.width*zx)+'px', height:(cur.height*zy)+'px', left:(-sx*zx)+'px', top:(-(sy + dt)*zy)+'px'});
-      // level circle column has its own shift
-      const W0 = cur.width, xc = Math.floor(W0 * (cfg.shop_circle_x ?? 0.0458) / 2) * 2, dc = Math.round(H0 * (cfg.shop_circle_dy ?? -0.0463));
-      const ct = Math.max(sy, Math.floor(H0 * (cfg.shop_circle_top ?? 0.8148))), i3 = $('#items3'), v3 = $('#itv3');
-      Object.assign(i3.style, {top:((ct - sy)*zy)+'px', width:Math.max(0, (xc - sx)*zx)+'px', height:Math.max(0, (sy + h1 - ct)*zy)+'px'});
-      Object.assign(v3.style, {width:(cur.width*zx)+'px', height:(cur.height*zy)+'px', left:(-sx*zx)+'px', top:(-(ct + dc)*zy)+'px'});
+      // a band with no shift (null) is a thin gap between rows: it repeats the row just above it, like the renderer
+      const bands = []; let prevDy = di;
+      for(const [y0, y1, dy] of (cfg.shop_bands || [[0, 0.7972, -0.0278], [0.7972, 0.8074, null], [0.8074, 0.8704, -0.0454]])){
+        const a = Math.max(sy, Math.floor(H0 * y0)), b = Math.min(sy + sh, Math.floor(H0 * y1));
+        const d = dy == null ? null : Math.round(H0 * dy);
+        if(b - a >= 2) bands.push([a, b - a, d, prevDy]);
+        if(d != null) prevDy = d;
+      }
+      ['#items2', '#items3', '#items4'].forEach((q, n) => {
+        const el = $(q), v2 = el.querySelector('video'), bd = bands[n];
+        if(!bd){ el.style.height = '0px'; return; }
+        const [by, bh, dy, pdy] = bd;
+        Object.assign(el.style, {top:((by - sy)*zy)+'px', height:(bh*zy)+'px', width:'100%'});
+        if(dy == null){ const row = by - 5 + pdy, k2 = bh * zy;   // stretch one source row to the band's height
+          Object.assign(v2.style, {width:(cur.width*zx)+'px', height:(cur.height*k2)+'px', left:(-sx*zx)+'px', top:(-row*k2)+'px'}); }
+        else Object.assign(v2.style, {width:(cur.width*zx)+'px', height:(cur.height*zy)+'px', left:(-sx*zx)+'px', top:(-(by + dy)*zy)+'px'});
+      });
     } else items.style.display = 'none';
   }
   const hp = cur.hp && cur.hp[layout], hpd = $('#hp');
@@ -1412,7 +1420,7 @@ function applyShop(t){
   window._inShop = on;
   const iv = $('#itv'), hpd = $('#hp');
   if(iv && iv.dataset.top){ iv.style.top = (on ? iv.dataset.shopTop : iv.dataset.top) + 'px'; $('#items').classList.toggle('shop', on);
-    ['#itv2','#itv3'].map(q => $(q)).filter(Boolean).forEach(v2 => { if(on){ v2.currentTime = $('#vid').currentTime; if(!$('#vid').paused) v2.play().catch(()=>{}); } else v2.pause(); }); }
+    ['#itv2','#itv3','#itv4'].map(q => $(q)).filter(Boolean).forEach(v2 => { if(on){ v2.currentTime = $('#vid').currentTime; if(!$('#vid').paused) v2.play().catch(()=>{}); } else v2.pause(); }); }
   if(hpd && hpd.dataset.on) hpd.style.display = on ? 'none' : '';
 }
 
@@ -1702,7 +1710,7 @@ function openSettings(){
   $('#sInbox').value = c.inbox || ''; $('#sRec').value = c.recordings || ''; $('#sLayout').value = c.layout; $('#sModel').value = c.whisper_model; $('#sWords').value = c.max_words;
   const r = c.items_rect || [0.005, 0.86, 0.27, 0.135]; ['rx','ry','rw','rh'].forEach((id, i) => $('#'+id).value = r[i]);
   const hr = c.hp_rect || [0.2083, 0.6157, 0.1042, 0.2639]; ['hx','hy','hw','hh'].forEach((id, i) => $('#'+id).value = hr[i]);
-  $('#hsz').value = c.hp_height || 360; $('#shopDy').value = c.shop_items_dy ?? -0.036; $('#shopTrim').value = c.shop_top_dy ?? -0.0296;
+  $('#hsz').value = c.hp_height || 360; $('#shopDy').value = c.shop_items_dy ?? -0.036; const sb = (c.shop_bands || [[0, 0.7972, -0.0278], [0.7972, 0.8074, null], [0.8074, 0.8704, -0.0454]]).filter(b => b[2] != null); $('#shopB0').value = sb[0]?.[2] ?? 0; $('#shopB1').value = sb[1]?.[2] ?? 0;
   $('#gridImg').style.display = 'none';
   $('#settings').showModal();
 }
@@ -1717,7 +1725,7 @@ $('#previewBox').onclick = () => {
 };
 $('#sSave').onclick = async () => {
   const body = { inbox:$('#sInbox').value.trim().replace(/^"|"$/g, ''), recordings:$('#sRec').value.trim().replace(/^"|"$/g, ''), layout:$('#sLayout').value, whisper_model:$('#sModel').value,
-    max_words:+$('#sWords').value, items_rect:rect(), hp_rect:hpRect(), hp_height:+$('#hsz').value, shop_items_dy:+$('#shopDy').value, shop_top_dy:+$('#shopTrim').value };
+    max_words:+$('#sWords').value, items_rect:rect(), hp_rect:hpRect(), hp_height:+$('#hsz').value, shop_items_dy:+$('#shopDy').value, shop_bands:(() => { let k = 0; return (cfg.shop_bands || [[0, 0.7972, -0.0278], [0.7972, 0.8074, null], [0.8074, 0.8704, -0.0454]]).map(b => b[2] == null ? b : (k < 2 ? [b[0], b[1], +$('#shopB' + k++).value] : b)); })() };
   try { cfg = await post('/api/config', body); toast('Settings saved'); $('#settings').close(); await refreshGeometry(); refresh(); }
   catch(e){ toast(e.message); }
 };

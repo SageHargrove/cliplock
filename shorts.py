@@ -70,13 +70,12 @@ DEFAULTS = {
     "brand_pos": {"crop": "bottom_right", "stack": "under_title"},
     "shop_detect": True,            # the shop moves the items panel up and covers the HP bar
     # in the shop the souls row moves up 32px and the item rows 40px (1080p), so each part is shifted on its own
-    "shop_split": 0.8667,           # screen height in the gap between the souls row and the item rows (both views)
-    "shop_top_dy": -0.0296,
+    # In the shop the bottom-left panel doesn't move as one piece: each row moves its own amount (1080p, with the
+    # stat-spikes HUD mod): spikes up 30 px, souls row up 50, item rows up 40. Bands: [top, bottom, shift] as screen-height
+    # fractions in the normal view; anything in the items box below the bands uses shop_items_dy.
+    "shop_bands": [[0.0, 0.7972, -0.0278], [0.7972, 0.8074, None], [0.8074, 0.8704, -0.0454]],
+    # (None = a thin gap between rows where both neighbours are taken in the shop view; it repeats a clean row just above)
     "shop_items_dy": -0.0370,
-    # the level circle left of the souls moves 50px; its column gets its own shift (starting just above the circle)
-    "shop_circle_x": 0.0458,        # right edge of the circle column (screen width fraction)
-    "shop_circle_dy": -0.0463,
-    "shop_circle_top": 0.8148,      # first row of the circle in normal view; rows above it repeat that row's edge
 }
 
 VIDEO_EXT = {".mp4", ".mkv", ".mov", ".webm"}
@@ -269,25 +268,52 @@ SHOP_REGION = (0.005, 0.955, 0.065, 0.04)
 SHOP_TPL = "ERERERARERERERAQEBAQEBAQEBAQEBAQERERERERERERERERERERERERERERERERERERERERERERERERERERERAQEBAQEBAQEBEREBAQEBAQEBAQEBAQEREREBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQDwwNDg0NDg4ODg4ODg4ODQ0ODg4ODxAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBksLigrLS0sLCwsLCwsLCwsLSwsLicSEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEA8PDxAQEBAQEBE9U1FQUVJUVFJSUlFRUVFSUlJSUVJRMQ8QERAPDA0NDAwPEBAODAwODxAPDQ0NDQ8PDQ0PEA0LDhAQEBAQEBERR1BOT1FSU1RSUVFQUE9PUlJRUE9OUDoQEQ8RKC8wMi8oFg4OHy8sFg4PFCo6OywUFCsvFBIrLRkQEBAQEBAQD0ZPTkszLDAvQEAvLzVLTzcqMEFRUVI5DxEPEUZbS0NSXT4QEUReXzgME0JdUEFRSCVWWyQ8XDwUEBAQEBEREA9GT09JFyE3N0ccGz4uQDUTOUErSVFTOQ4QDxFHW0U7TlkuCiVXQFZUEypbVyEJFTAnVVlOXkcRDxEREREQEBAPRlBQShkiO0JPOSokHzQhFU1SQ0pQUzkNDw8QR1xCMUBYOhVHW1FVXTMsX1UfCRcuJVRbVFZaMRARERAQEBAQEEZQT0gaGy0sOjIwNBkrPhcpLStNUVI5Dw8PEUZfSz1JXkcsXUAsMlpWI0VgSz5NTCRWXSMeVl0uEREQEBAQEBBHUE9NREA/PkhQQztCTlJGPUFPUVBQORAQDxItOjo7OjEWKTkYDA4sOh8UM0RCNBUVNTcWDSY8MREQEBAQEBAQSVFQUFFRUlNST1BSU1FQUVJTUVBQUjsPDxIPDAwLCwwMDg4NDxAQDQwODwwQDw4NDwwLEA8NDQ4PEBAQEBARETNKS0pNTUxMS0tMTU1LTExNTEtLTEopDg8QDw8QEBAQDw8QDw8QEBAQEBEQEBAQDw8QDxEQDxAPEBAQEBAQERAQGBoZGRgZGhkZGRkZGRgZGRgZGBcWDw8PERERERERERAQDw8PEBAQDxAQEA8PDw8QEBAREBAQEBAQEBAQEBAPDw4ODw8ODg8ODg4PDg4ODg4ODg4ODg8PEBAQEhEREREREREQEBAQDw8PDw8QEBAQEBAQEBAQEBAQEBAQEREREBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBEREREQEBAQEBARERERERAQEBAQEBAQEBAQEA=="
 
 
+# With the stat-spikes HUD mod the shop hint just says "BACK", and the pause menu's "ESC RESUME" looks like the old
+# "ESC BACK". The spikes row (gun / spirit / health) is a better tell: it jumps up 30 px while the shop is open.
+SPIKE_REGION = (0.015625, 0.72685, 0.140625, 0.05185)   # x, y, w, h of the spikes row in normal view (1080p: 30,785,270x56)
+SPIKE_SHOP_DY = -0.02778
+SPIKE_TPL = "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"
+
+
+def _gray_strips(cfg, src, regions, size, fps):
+    import numpy as np
+    out = []
+    for x, y, w, h in regions:
+        vf = f"fps={fps},crop=iw*{w}:ih*{h}:iw*{x}:ih*{y},scale={size[0]}:{size[1]},format=gray"
+        r = subprocess.run([cfg["ffmpeg"], "-v", "error", "-i", str(src), "-vf", vf, "-f", "rawvideo", "-"],
+                           capture_output=True, **NOWIN)
+        a = np.frombuffer(r.stdout, np.uint8)
+        n = a.size // (size[0] * size[1])
+        out.append(a[:n * size[0] * size[1]].reshape(n, size[1], size[0]).astype(np.float32))
+    n = min(len(o) for o in out) if out else 0
+    return [o[:n] for o in out]
+
+
+def _ncc(frames, tpl):
+    import numpy as np
+    t = tpl - tpl.mean()
+    f = frames - frames.mean(axis=(1, 2), keepdims=True)
+    return (f * t).sum(axis=(1, 2)) / (np.sqrt((f * f).sum(axis=(1, 2)) * (t * t).sum()) + 1e-6)
+
+
 def detect_shop(cfg, src, fps=4):
     try:
         import base64
         import numpy as np
     except ImportError:
         return []
-    x, y, w, h = SHOP_REGION
-    vf = f"fps={fps},crop=iw*{w}:ih*{h}:iw*{x}:ih*{y},scale=64:16,format=gray"
-    r = subprocess.run([cfg["ffmpeg"], "-v", "error", "-i", str(src), "-vf", vf, "-f", "rawvideo", "-"],
-                       capture_output=True, **NOWIN)
-    frames = np.frombuffer(r.stdout, np.uint8)
-    if not frames.size:
+    x, y, w, h = SPIKE_REGION
+    norm, shop = _gray_strips(cfg, src, [(x, y, w, h), (x, y + SPIKE_SHOP_DY, w, h)], (135, 28), fps)
+    if not len(norm):
         return []
-    frames = frames[:frames.size // 1024 * 1024].reshape(-1, 16, 64).astype(np.float32)
-    t = np.frombuffer(base64.b64decode(SHOP_TPL), np.uint8).reshape(16, 64).astype(np.float32)
-    t -= t.mean()
-    f = frames - frames.mean(axis=(1, 2), keepdims=True)
-    score = (f * t).sum(axis=(1, 2)) / (np.sqrt((f * f).sum(axis=(1, 2)) * (t * t).sum()) + 1e-6)
-    hit = score > 0.75
+    st = np.frombuffer(base64.b64decode(SPIKE_TPL), np.uint8).reshape(28, 135).astype(np.float32)
+    a, b = _ncc(norm, st), _ncc(shop, st)
+    if (a > 0.8).mean() > 0.2 or (b > 0.8).mean() > 0.05:      # this clip has the spikes HUD
+        hit = (b > 0.8) & (b > a + 0.3)
+    else:                                                      # older HUD: look for the "ESC BACK" hint
+        (frames,) = _gray_strips(cfg, src, [SHOP_REGION], (64, 16), fps)
+        t = np.frombuffer(base64.b64decode(SHOP_TPL), np.uint8).reshape(16, 64).astype(np.float32)
+        hit = _ncc(frames, t) > 0.75
     runs, i = [], 0
     while i < len(hit):
         if hit[i]:
@@ -300,12 +326,12 @@ def detect_shop(cfg, src, fps=4):
         else:
             i += 1
     merged = []
-    for a, b in runs:
-        if merged and a - merged[-1][1] < 0.5:
-            merged[-1][1] = b
+    for a_, b_ in runs:
+        if merged and a_ - merged[-1][1] < 0.3:
+            merged[-1][1] = b_
         else:
-            merged.append([a, b])
-    return [[round(max(0.0, a), 2), round(b, 2)] for a, b in merged]
+            merged.append([a_, b_])
+    return [[round(max(0.0, a_), 2), round(b_, 2)] for a_, b_ in merged]
 
 
 def read_shop(wd):
@@ -1032,28 +1058,28 @@ def layout_graph(cfg, layout, w, h, inp, shop=()):
         g.append(f"[t1][it]overlay={it['x']}:{it['y']}[t2]")
         last = "t2"
         if shop_items:
-            ys, dt, di = int(h * cfg.get("shop_split", 0.8667)), int(round(h * cfg.get("shop_top_dy", -0.0296))), \
-                int(round(h * cfg.get("shop_items_dy", -0.037)))
-            h1 = max(0, min(sh, ys - sy))
-            xc = int(w * cfg.get("shop_circle_x", 0.0458)) // 2 * 2
-            dc = int(round(h * cfg.get("shop_circle_dy", -0.0463)))
-            ct = max(sy, int(h * cfg.get("shop_circle_top", 0.8148)))
-            cw, pad = xc - sx, ct - sy
-            if 0 < h1 < sh and 0 < cw < sw and 0 <= pad < h1:
-                g += [f"[ls]format=yuv444p,split=3[lsa][lsb][lsc]",   # 4:4:4 so odd crop sizes stay exact (no black seam rows)
-                      f"[lsc]crop={cw}:{h1 - pad}:{sx}:{max(0, ct + dc)}"
-                      + (f",pad={cw}:{h1}:0:{pad},fillborders=top={pad}:mode=smear" if pad else "") + "[sc]",
-                      f"[lsa]crop={sw - cw}:{h1}:{xc}:{max(0, sy + dt)}[sa]",
-                      f"[sc][sa]hstack[stop]",
-                      f"[lsb]crop={sw}:{sh - h1}:{sx}:{max(0, min(h - (sh - h1), ys + di))}[sb]",
-                      f"[stop][sb]vstack,scale={it['w']}:{it['h']},setsar=1[its]"]
-            elif 0 < h1 < sh:
-                g += [f"[ls]format=yuv444p,split=2[lsa][lsb]",
-                      f"[lsa]crop={sw}:{h1}:{sx}:{max(0, sy + dt)}[sa]",
-                      f"[lsb]crop={sw}:{sh - h1}:{sx}:{max(0, min(h - (sh - h1), ys + di))}[sb]",
-                      f"[sa][sb]vstack,scale={it['w']}:{it['h']},setsar=1[its]"]
-            else:
-                g.append(f"[ls]crop={sw}:{sh}:{sx}:{max(0, min(h - sh, sy + di))},scale={it['w']}:{it['h']},setsar=1[its]")
+            di = int(round(h * cfg.get("shop_items_dy", -0.037)))
+            bands = []
+            prev = di
+            for y0, y1, dy in cfg.get("shop_bands") or []:
+                a_, b_ = max(sy, int(h * y0)), min(sy + sh, int(h * y1))
+                d = None if dy is None else int(round(h * dy))
+                if b_ - a_ >= 2:
+                    bands.append((a_, b_ - a_, d, prev))
+                if d is not None:
+                    prev = d
+            # base: the whole box at the item-row shift, then each band pasted on at its own shift (4:4:4 keeps odd sizes exact)
+            g.append(f"[ls]format=yuv444p,split={len(bands) + 1}" + "".join(f"[lsb{k}]" for k in range(len(bands) + 1)))
+            g.append(f"[lsb0]crop={sw}:{sh}:{sx}:{max(0, min(h - sh, sy + di))}[sb0]")
+            last_s = "sb0"
+            for k, (by, bh, dy, pdy) in enumerate(bands, 1):
+                if dy is None:      # stretch the row just above to fill the gap
+                    g.append(f"[lsb{k}]crop={sw}:1:{sx}:{max(0, min(h - 1, by - 5 + pdy))},scale={sw}:{bh}[bd{k}]")
+                else:
+                    g.append(f"[lsb{k}]crop={sw}:{bh}:{sx}:{max(0, min(h - bh, by + dy))}[bd{k}]")
+                g.append(f"[{last_s}][bd{k}]overlay=0:{by - sy}[sb{k}]")
+                last_s = f"sb{k}"
+            g.append(f"[{last_s}]scale={it['w']}:{it['h']},setsar=1[its]")
             g.append(f"[t2][its]overlay={it['x']}:{it['y']}:enable='{in_shop}'[t2s]")
             last = "t2s"
     else:
