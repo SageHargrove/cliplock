@@ -47,6 +47,9 @@
   #items > video, #hp > video { object-fit:fill; inset:auto; }
   #hp { z-index:2; }
   #bgv { inset:0; width:100%; height:100%; object-fit:cover; filter:blur(14px) brightness(.7); transform:scale(1.08); }
+  .brand { position:absolute; z-index:3; pointer-events:none; display:none; align-items:center; white-space:nowrap; }
+  .brand img { display:block; }
+  .brand span { font-weight:900; color:#fff; paint-order:stroke fill; -webkit-text-stroke:.14em #000; text-shadow:0 .05em .05em rgba(0,0,0,.5); }
   #outv { inset:0; width:100%; height:100%; object-fit:contain; background:#000; z-index:5; }
   .ov { position:absolute; left:4%; right:4%; text-align:center; pointer-events:none; z-index:3; }
   .cap { transform:translateY(-50%); font-weight:900; paint-order:stroke fill; line-height:1.1; text-shadow:0 .05em .05em rgba(0,0,0,.55); }
@@ -162,6 +165,15 @@
     <span class="dim">size</span><input type="number" id="sTSize" min="40" max="240">
     <span class="dim">fill</span><input type="color" id="sTCol"><span class="dim">outline</span><input type="color" id="sTOut"></div>
 
+  <h4>Channel badge</h4>
+  <div class="row"><label>Show</label><label style="width:auto"><input type="checkbox" id="bOn"> Logo + handle on every short</label></div>
+  <div class="row"><label>Handle</label><input id="bTxt" style="width:200px" placeholder="snairdl">
+    <span class="dim">size</span><input type="number" id="bSize" min="30" max="160"></div>
+  <div class="row"><label>Logo</label><input type="file" id="bLogo" accept="image/png,image/jpeg,image/webp" style="max-width:260px">
+    <span class="dim" id="bLogoState"></span></div>
+  <div class="row"><label>Height</label><span class="dim">full screen</span><input type="number" id="bYcrop" step="0.01" min="0.05" max="0.9">
+    <span class="dim">stack</span><input type="number" id="bYstack" step="0.01" min="0.05" max="0.9"></div>
+
   <h4>Stack layout</h4>
   <div class="row"><label>Background</label><select id="sBg"><option value="black">Black bars</option><option value="blur">Blurred gameplay</option></select>
     <label class="dim" style="width:auto;margin-left:10px">Items</label><select id="sFit"><option value="stretch">Stretch to fill the bottom</option><option value="fit">Keep icon shape</option></select></div>
@@ -264,6 +276,7 @@ function renderMain(){
         <div class="panel" id="items"><video id="itv" muted playsinline preload="auto"></video></div>
         <div class="panel" id="hp"><video id="hpv" muted playsinline preload="auto"></video></div>
         <div class="ov ttl" id="ttl"></div>
+        <div id="brand" class="brand"><img id="brandImg" alt=""><span id="brandTxt"></span></div>
         <div class="ov cap" id="cap"></div>
         <video id="outv" controls playsinline style="display:none"></video>
       </div>
@@ -412,6 +425,16 @@ function updateOverlay(){
   Object.assign(ttl.style, {top:(cfg.title_y/1920*100)+'%', fontSize:(H*cfg.title_size/1920)+'px', color:'#'+cfg.title_color,
     fontFamily:`"${cfg.title_font}", Impact, sans-serif`, webkitTextStroke:`0.08em #${cfg.title_outline}`});
   ttl.textContent = $('#title').value;
+  const b = cur && cur.brand && cur.brand[layout], bd = $('#brand');
+  if(b && src){
+    const k = H / 1920, img = $('#brandImg'), sp = $('#brandTxt');
+    bd.style.display = 'flex'; bd.style.gap = (b.logo && b.text ? 14 * k : 0) + 'px';
+    if(b.logo){ img.style.display = ''; img.src = '/media/brand-logo?v=' + (window._logoV || 0); img.style.height = (b.logo.h * k) + 'px'; } else img.style.display = 'none';
+    sp.textContent = b.text; sp.style.fontSize = (b.font_size * k) + 'px'; sp.style.fontFamily = `"${cfg.caption_font}", "Arial Black", sans-serif`;
+    const total = (b.logo ? b.logo.w * k : 0) + (b.logo && b.text ? 14 * k : 0) + bd.querySelector('span').offsetWidth;
+    bd.style.left = (W => (W - (bd.offsetWidth || total)) / 2)(ph.clientWidth) + 'px';
+    bd.style.top = (b.y * k) + 'px'; bd.style.transform = 'translateY(-50%)';
+  } else bd.style.display = 'none';
 }
 
 // ---------- timeline ----------
@@ -672,6 +695,9 @@ function openSettings(){
   const cy = typeof c.caption_y === 'object' ? c.caption_y : {crop:c.caption_y, stack:c.caption_y};
   $('#sYcrop').value = cy.crop; $('#sYstack').value = cy.stack;
   $('#sTFont').value = c.title_font; $('#sTSize').value = c.title_size; $('#sTCol').value = hex(c.title_color); $('#sTOut').value = hex(c.title_outline);
+  $('#bOn').checked = !!c.brand_enabled; $('#bTxt').value = c.brand_text || ''; $('#bSize').value = c.brand_size || 64;
+  const by = c.brand_y || {}; $('#bYcrop').value = by.crop ?? 0.30; $('#bYstack').value = by.stack ?? 0.175;
+  $('#bLogoState').textContent = c.brand_logo ? 'current: ' + c.brand_logo : 'no logo yet (text only)';
   $('#sBg').value = c.stack_bg || 'black'; $('#sFit').value = c.items_fit || 'stretch';
   const r = c.items_rect || [0.005, 0.86, 0.27, 0.135]; ['rx','ry','rw','rh'].forEach((id, i) => $('#'+id).value = r[i]);
   const hr = c.hp_rect || [0.2083, 0.6157, 0.1042, 0.2639]; ['hx','hy','hw','hh'].forEach((id, i) => $('#'+id).value = hr[i]);
@@ -688,6 +714,12 @@ $('#previewBox').onclick = () => {
   const t = $('#vid') ? $('#vid').currentTime : 3;
   const img = $('#gridImg'); img.style.display = 'block'; img.src = `/api/frame/${enc()}?t=${t.toFixed(2)}&rect=${encodeURIComponent(JSON.stringify(rect()))}&hp=${encodeURIComponent(JSON.stringify(hpRect()))}&v=${Date.now()}`;
 };
+$('#bLogo').onchange = async e => {
+  const f = e.target.files[0]; if(!f) return;
+  const fd = new FormData(); fd.append('file', f);
+  try { cfg = await api('/api/brand-logo', {method:'POST', body:fd}); window._logoV = Date.now(); $('#bLogoState').textContent = 'current: ' + cfg.brand_logo; toast('Logo saved'); if(cur) await openClip(cur.name, true); }
+  catch(err){ toast(err.message); }
+};
 $('#sSave').onclick = async () => {
   const body = { inbox:$('#sInbox').value.trim().replace(/^"|"$/g, ''), layout:$('#sLayout').value, whisper_model:$('#sModel').value,
     caption_font:$('#sCapFont').value.trim() || 'Arial Black', caption_size:+$('#sSize').value, max_words:+$('#sWords').value, caption_upper:$('#sUpper').checked,
@@ -696,6 +728,8 @@ $('#sSave').onclick = async () => {
     caption_y:{crop:+$('#sYcrop').value, stack:+$('#sYstack').value},
     title_font:$('#sTFont').value.trim() || 'Impact', title_size:+$('#sTSize').value, title_color:unhex($('#sTCol').value), title_outline:unhex($('#sTOut').value),
     stack_bg:$('#sBg').value, items_fit:$('#sFit').value, items_rect:rect(),
+    brand_enabled:$('#bOn').checked, brand_text:$('#bTxt').value.trim(), brand_size:+$('#bSize').value,
+    brand_y:{crop:+$('#bYcrop').value, stack:+$('#bYstack').value},
     hp_rect:hpRect(), hp_height:+$('#hsz').value, hp_layouts:[...($('#hpCrop').checked ? ['crop'] : []), ...($('#hpStack').checked ? ['stack'] : [])] };
   try {
     cfg = await post('/api/config', body); toast('Settings saved'); $('#settings').close();

@@ -159,7 +159,8 @@ def get_clip(name):
         return jsonify({**info, "error": "source video missing or unreadable"}), 200
     info.update(captions=shorts.read_captions(p), segments=shorts.segments_of(meta, dur), duration=dur,
                 width=w, height=h, has_audio=has_audio, stack=shorts.stack_geometry(c, w, h),
-                hp={lay: shorts.hp_geometry(c, lay, w, h) for lay in ("crop", "stack")})
+                hp={lay: shorts.hp_geometry(c, lay, w, h) for lay in ("crop", "stack")},
+                brand={lay: shorts.brand_geometry(c, lay) for lay in ("crop", "stack")})
     return jsonify(info)
 
 
@@ -225,12 +226,31 @@ def media_output(name):
 
 # ---------- settings ----------
 
+@app.get("/media/brand-logo")
+def brand_logo():
+    p = shorts.brand_logo_path(cfg())
+    if not p:
+        abort(404)
+    return send_file(p, max_age=0)
+
+
+@app.post("/api/brand-logo")
+def upload_brand_logo():
+    f = request.files.get("file")
+    if not f or Path(f.filename or "").suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp"):
+        return jsonify({"error": "Pick a PNG (transparent background looks best)"}), 400
+    dst = shorts.BASE / ("brand_logo" + Path(f.filename).suffix.lower())
+    f.save(dst)
+    shorts.save_cfg({"brand_logo": dst.name})
+    return jsonify(cfg())
+
 @app.post("/api/config")
 def set_config():
     b = request.get_json(force=True)
     allowed = {"inbox", "layout", "whisper_model", "max_words", "caption_upper", "caption_font", "caption_size",
                "speaker_colors", "caption_highlight", "caption_outline", "caption_outline_w", "caption_y",
-               "title_font", "title_size", "title_color", "title_outline", "stack_bg", "items_rect", "items_fit", "hp_rect", "hp_height", "hp_layouts"}
+               "title_font", "title_size", "title_color", "title_outline", "stack_bg", "items_rect", "items_fit", "hp_rect", "hp_height", "hp_layouts",
+               "brand_enabled", "brand_text", "brand_size", "brand_y"}
     shorts.save_cfg({k: v for k, v in b.items() if k in allowed})
     return jsonify(cfg())
 

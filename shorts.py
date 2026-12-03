@@ -54,6 +54,12 @@ DEFAULTS = {
     "hp_rect": [0.2083, 0.6157, 0.1042, 0.2639],
     "hp_height": 360,
     "hp_layouts": ["stack", "crop"],
+    # channel badge: optional logo image + handle text on every short
+    "brand_enabled": True,
+    "brand_text": "snairdl",
+    "brand_logo": "brand_logo.png",
+    "brand_size": 64,
+    "brand_y": {"crop": 0.30, "stack": 0.175},
 }
 
 VIDEO_EXT = {".mp4", ".mkv", ".mov", ".webm"}
@@ -275,8 +281,14 @@ def build_ass(cfg, caps, title, duration, layout):
         f"&H96000000,-1,0,0,0,100,100,0,0,1,{cfg['caption_outline_w']},3,5,60,60,0,1",
         f"Style: Title,{cfg['title_font']},{cfg['title_size']},{ass_color(cfg['title_color'])},&H00FFFFFF,"
         f"{ass_color(cfg['title_outline'])},&HA0000000,-1,-1,0,0,100,100,0,0,1,6,6,8,50,50,0,1",
+        f"Style: Brand,{cfg['caption_font']},40,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,4,2,5,0,0,0,1",
         "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
+    bg = brand_geometry(cfg, layout)
+    if bg and bg["text"]:
+        pos = f"\\an5\\pos(540,{bg['y']})" if bg["centered"] else f"\\an4\\pos({bg['text_x']},{bg['y']})"
+        lines.append(f"Dialogue: 2,{ass_time(0)},{ass_time(duration)},Brand,,0,0,0,,{{{pos}\\fs{bg['font_size']}}}"
+                     + ass_escape(bg["text"]))
     if title.strip():
         lines.append(f"Dialogue: 1,{ass_time(0)},{ass_time(duration)},Title,,0,0,0,,"
                      f"{{\\pos(540,{cfg['title_y']})}}{ass_escape(title.strip().upper())}")
@@ -320,6 +332,45 @@ def stack_geometry(cfg, w, h):
     return geo
 
 
+def image_size(cfg, path):
+    r = subprocess.run([cfg["ffprobe"], "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
+                        "-of", "json", str(path)], capture_output=True, text=True)
+    try:
+        s = json.loads(r.stdout)["streams"][0]
+        return int(s["width"]), int(s["height"])
+    except Exception:
+        return None
+
+
+def brand_logo_path(cfg):
+    p = Path(cfg.get("brand_logo") or "")
+    p = p if p.is_absolute() else BASE / p
+    return p if cfg.get("brand_logo") and p.exists() else None
+
+
+def brand_geometry(cfg, layout):
+    """Logo + handle badge, centered. Text width is estimated (wide bold font), close enough to center the pair."""
+    text = (cfg.get("brand_text") or "").strip()
+    logo = brand_logo_path(cfg)
+    if not cfg.get("brand_enabled") or not (text or logo):
+        return None
+    by = cfg.get("brand_y") or {}
+    y = int(1920 * (by.get(layout, 0.2) if isinstance(by, dict) else by))
+    size = int(cfg.get("brand_size", 64))
+    fs = int(size * 0.8)
+    tw = int(len(text) * fs * 0.68) if text else 0
+    lw = lh = 0
+    if logo:
+        dims = image_size(cfg, logo)
+        if dims:
+            lh = size // 2 * 2
+            lw = int(dims[0] * lh / dims[1]) // 2 * 2
+    gap = 14 if (lw and tw) else 0
+    x0 = 540 - (lw + gap + tw) // 2
+    return {"y": y, "font_size": fs, "text": text, "text_x": x0 + lw + gap, "centered": not lw,
+            "logo": {"x": x0, "y": y - lh // 2, "w": lw, "h": lh} if lw else None}
+
+
 def hp_geometry(cfg, layout, w, h):
     """Where the HP bar goes in the 1080x1920 frame, or None if it's off for this layout."""
     rect = cfg.get("hp_rect")
@@ -345,9 +396,9 @@ def layout_graph(cfg, layout, w, h, inp):
         hp_chain = [f"[lh]crop={sw}:{sh}:{sx}:{sy},scale={hp['w']}:{hp['h']},setsar=1[hpv]"]
     if layout == "crop":
         if not hp:
-            return [f"[{inp}]crop=ih*9/16:ih,scale=1080:1920,setsar=1,ass=subs.ass[v]"]
+            return [f"[{inp}]crop=ih*9/16:ih,scale=1080:1920,setsar=1[pre]"]
         return [f"[{inp}]split=2[lb][lh]", "[lb]crop=ih*9/16:ih,scale=1080:1920,setsar=1[base]"] + hp_chain + \
-               [f"[base][hpv]overlay={hp['x']}:{hp['y']}[o]", "[o]ass=subs.ass[v]"]
+               [f"[base][hpv]overlay={hp['x']}:{hp['y']}[o]", "[o]null[pre]"]
     geo = stack_geometry(cfg, w, h)
     g = [f"[{inp}]split={4 if hp else 3}[la][lb][lc]{'[lh]' if hp else ''}"]
     if cfg.get("stack_bg") == "blur":
@@ -371,7 +422,7 @@ def layout_graph(cfg, layout, w, h, inp):
         g += hp_chain
         g.append(f"[{last}][hpv]overlay={hp['x']}:{hp['y']}[t3]")
         last = "t3"
-    g.append(f"[{last}]ass=subs.ass[v]")
+    g.append(f"[{last}]null[pre]")
     return g
 
 
@@ -383,7 +434,7 @@ def stamp(wd, cfg=None):
     meta = load_meta(wd)
     meta.pop("rendered", None)
     style = {k: (cfg or load_cfg()).get(k) for k in DEFAULTS if k.startswith(("caption", "title", "speaker", "stack",
-                                                                               "items", "game", "hp"))}
+                                                                               "items", "game", "hp", "brand"))}
     blob = json.dumps([read_captions(wd), meta, style], sort_keys=True).encode()
     return hashlib.sha1(blob).hexdigest()
 
@@ -415,9 +466,19 @@ def render(cfg, name, log=print):
     else:
         g.append("".join(f"[v{i}]" for i in range(len(ks))) + f"concat=n={len(ks)}:v=1:a=0[vc]")
     g += layout_graph(cfg, layout, w, h, "vc")
+    inputs = ["-i", str(src.resolve())]
+    bg = brand_geometry(cfg, layout)
+    if bg and bg["logo"]:
+        lg = bg["logo"]
+        inputs += ["-loop", "1", "-i", str(brand_logo_path(cfg))]
+        g.append(f"[1:v]scale={lg['w']}:{lg['h']},format=rgba[logo]")
+        g.append(f"[pre][logo]overlay={lg['x']}:{lg['y']}:shortest=1[pre2]")
+        g.append("[pre2]ass=subs.ass[v]")
+    else:
+        g.append("[pre]ass=subs.ass[v]")
 
     out = output_path(cfg, name)
-    cmd = [cfg["ffmpeg"], "-y", "-v", "error", "-i", str(src.resolve()), "-filter_complex", ";".join(g), "-map", "[v]"]
+    cmd = [cfg["ffmpeg"], "-y", "-v", "error"] + inputs + ["-filter_complex", ";".join(g), "-map", "[v]"]
     if has_audio:
         cmd += ["-map", "[ac]", "-c:a", "aac", "-b:a", "192k", "-ar", "48000"]
     cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
