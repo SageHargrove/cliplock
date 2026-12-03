@@ -18,6 +18,7 @@ from pathlib import Path
 
 DEFAULTS = {
     "inbox": "",
+    "recordings": "",               # where full stream recordings live (Pick game); empty = the clip folder
     "work_dir": "shorts_work",
     "output_dir": "shorts_out",
     "upload_dir": "clips",
@@ -375,7 +376,7 @@ def write_captions(wd, caps):
     Path(wd, "captions.srt").write_text(srt, encoding="utf-8")   # handy copy for other editors
 
 
-def transcribe(cfg, clip):
+def transcribe(cfg, clip, long=False):
     try:
         from faster_whisper import WhisperModel
     except ImportError:
@@ -400,14 +401,16 @@ def transcribe(cfg, clip):
     else:
         segs = run(dev)
     words = [(w.start, w.end, w.word.strip()) for s in segs for w in (s.words or []) if w.word.strip()]
+    if long:   # YouTube subtitles: sentence-sized lines instead of punchy 2-3 word shorts captions
+        return chunk_words(words, 14, gap=0.8, max_chars=80, split_on=r"[.!?]$")
     return chunk_words(words, cfg["max_words"])
 
 
-def chunk_words(words, max_words):
+def chunk_words(words, max_words, gap=0.4, max_chars=18, split_on=r"[.!?,]$"):
     chunks, cur = [], []
     for w in words:
-        if cur and (len(cur) >= max_words or w[0] - cur[-1][1] > 0.4 or re.search(r"[.!?,]$", cur[-1][2])
-                    or sum(len(x[2]) for x in cur) + len(w[2]) > 18):
+        if cur and (len(cur) >= max_words or w[0] - cur[-1][1] > gap or re.search(split_on, cur[-1][2])
+                    or sum(len(x[2]) for x in cur) + len(w[2]) > max_chars):
             chunks.append(cur)
             cur = []
         cur.append(w)
@@ -498,6 +501,186 @@ def build_ass(cfg, caps, title, duration, layout):
             lines.append(f"Dialogue: 0,{ass_time(ws)},{ass_time(we)},Cap,,0,0,0,,{{\\pos({cx},{cy})\\c{base}}}"
                          + " ".join(parts))
     return "\n".join(lines) + "\n"
+
+
+def build_wide_ass(cfg, caps, w, h):
+    """Optional burned-in captions for a 16:9 long-form video: plain subtitle look, bottom center."""
+    lines = ["[Script Info]", "ScriptType: v4.00+", f"PlayResX: {w}", f"PlayResY: {h}", "WrapStyle: 0",
+             "ScaledBorderAndShadow: yes", "", "[V4+ Styles]",
+             "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
+             "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, "
+             "MarginR, MarginV, Encoding",
+             f"Style: Sub,{cfg['caption_font']},{int(h * 0.055)},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,"
+             f"100,100,0,0,1,{max(2, h // 300)},1,2,{w // 10},{w // 10},{int(h * 0.07)},1",
+             "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"]
+    for c in caps:
+        lines.append(f"Dialogue: 0,{ass_time(c['s'])},{ass_time(c['e'])},Sub,,0,0,0,,{ass_escape(c['t'].strip())}")
+    return "\n".join(lines) + "\n"
+
+
+# ---------- full games from stream recordings ----------
+GAME_MIN = 300          # shorter in-match stretches are menus, hideout, or a remake
+
+
+def hud_scores(frames):
+    """How strongly each 192x108 frame shows the in-match hero bar: orange team boxes on one side, blue on the other."""
+    import numpy as np
+    a = frames[:, 0:16].astype(np.int16)
+    r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    orange = (r > 170) & (g > 90) & (g < 200) & (b < 100) & (r - b > 100)
+    blue = (b > 140) & (b - r > 50) & (g > 70)
+    L, R = slice(32, 96), slice(104, 176)
+    oL, oR = orange[:, :, L].mean((1, 2)), orange[:, :, R].mean((1, 2))
+    bL, bR = blue[:, :, L].mean((1, 2)), blue[:, :, R].mean((1, 2))
+    return np.maximum(np.minimum(oL, bR), np.minimum(bL, oR)) * 100
+
+
+def _frames(cfg, src, vf_head, fn, chunk=400):
+    """Decode 192x108 RGB frames (keyframes only, or a fixed rate like "fps=2") and run fn on each chunk as it
+    arrives, so a 3-hour recording never sits in memory. Returns (list of fn results, frame timestamps)."""
+    import tempfile
+    import numpy as np
+    cmd = [cfg["ffmpeg"], "-v", "info", "-nostats"] + (["-skip_frame", "nokey"] if vf_head == "keyframes" else [])
+    vf = ("" if vf_head == "keyframes" else vf_head + ",") + "scale=192:108,showinfo"
+    cmd += ["-i", str(src), "-an", "-sn", "-vf", vf, "-vsync", "0", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
+    size = 108 * 192 * 3
+    out = []
+    with tempfile.TemporaryFile() as err:
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err, **NOWIN)
+        while True:
+            buf = p.stdout.read(size * chunk)
+            if not buf:
+                break
+            n = len(buf) // size
+            if n:
+                out.append(fn(np.frombuffer(buf[:n * size], np.uint8).reshape(n, 108, 192, 3)))
+        p.wait()
+        err.seek(0)
+        ts = [float(x) for x in re.findall(rb"pts_time:([\d.]+)", err.read())]
+    return out, np.array(ts)
+
+
+def scan_games(cfg, src, log=print):
+    """Find the matches in a long recording from keyframes only (fast). Cached per file."""
+    import numpy as np
+    src = Path(src)
+    st = src.stat()
+    cache = Path(cfg["work_dir"]) / "_scans" / f"{slug(src)}.json"
+    key = [st.st_size, int(st.st_mtime)]
+    if cache.exists():
+        c = json.loads(cache.read_text())
+        if c.get("key") == key:
+            return c["games"]
+    log(f"looking for games in {src.name}")
+    parts, ts = _frames(cfg, src, "keyframes", hud_scores)
+    if not parts:
+        return []
+    s = np.concatenate(parts)
+    n = min(len(s), len(ts))
+    s, ts = s[:n], ts[:n]
+    on = s > 1.0
+    # smooth over ~15 s so a shop screen or a flash doesn't split a game
+    win = max(1, int(round(15 / max(0.5, float(np.median(np.diff(ts))) if len(ts) > 1 else 2))))
+    on = np.convolve(on.astype(float), np.ones(win) / win, "same") > 0.4
+    runs, i = [], 0
+    while i < len(on):
+        if on[i]:
+            j = i
+            while j + 1 < len(on) and on[j + 1]:
+                j += 1
+            runs.append([float(ts[i]), float(ts[j])])
+            i = j + 1
+        else:
+            i += 1
+    merged = []
+    for a, b in runs:
+        if merged and a - merged[-1][1] < 75:   # back-to-back matches always have menus/queue/hero select between
+            merged[-1][1] = b
+        else:
+            merged.append([a, b])
+    dur = probe(cfg, src)[2]
+    games = [{"s": round(max(0.0, a - 5), 2), "e": round(min(dur, b + 12), 2)} for a, b in merged if b - a >= GAME_MIN]
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text(json.dumps({"key": key, "games": games}))
+    return games
+
+
+def find_sinners(cfg, src, log=print):
+    """Suggested skips: time at a Sinner's Sacrifice. Its floor ritual has small spring-green candles
+    (about RGB 65,230,135) that hardly anything else in the game matches; ability effects are big green blobs
+    and get filtered out by size."""
+    import numpy as np
+    log("looking for Sinner's Sacrifice time")
+    m = np.zeros((108, 192), bool)
+    m[14:100, 20:150] = True     # skip the hero bar, ability bar and minimap
+
+    def boxsum(x, k):
+        c = np.zeros((x.shape[0], x.shape[1] + 1, x.shape[2] + 1), np.int32)
+        c[:, 1:, 1:] = x.cumsum(1).cumsum(2)
+        p, H, W = k // 2, x.shape[1], x.shape[2]
+        y0, y1 = np.clip(np.arange(H) - p, 0, H), np.clip(np.arange(H) + p + 1, 0, H)
+        x0, x1 = np.clip(np.arange(W) - p, 0, W), np.clip(np.arange(W) + p + 1, 0, W)
+        return c[:, y1][:, :, x1] - c[:, y0][:, :, x1] - c[:, y1][:, :, x0] + c[:, y0][:, :, x0]
+
+    def candles(frames):
+        a = frames.astype(np.int16)
+        r, g, b = a[..., 0], a[..., 1], a[..., 2]
+        candle = ((g > 170) & (r < 120) & (b * 100 >= 40 * g) & (b * 100 <= 72 * g) & m).astype(np.int32)
+        green = ((g - r > 50) & (g > 100)).astype(np.int32)
+        teal = ((g > 150) & (b > 150) & (r < 120)).sum((1, 2))      # big ability effects / team fights
+        return np.stack([((candle == 1) & (boxsum(green, 9) <= 20)).sum((1, 2)), teal], 1)
+
+    score, ts = _frames(cfg, src, "fps=2", candles)
+    if not score:
+        return []
+    both = np.concatenate(score)
+    n = min(len(both), len(ts))
+    sc, teal, ts = both[:n, 0], both[:n, 1], ts[:n]
+    sm = np.convolve(sc.astype(float), np.ones(8) / 8, "same")
+    hit = sm > 4
+    runs, i = [], 0
+    while i < len(hit):
+        if hit[i]:
+            j = i
+            while j + 1 < len(hit) and hit[j + 1]:
+                j += 1
+            if teal[i:j + 1].mean() < 400:     # a fight lit up in green, not a farm stop
+                runs.append([float(ts[i]), float(ts[j])])
+            i = j + 1
+        else:
+            i += 1
+    merged = []
+    for a, b in runs:
+        if merged and a - merged[-1][1] < 6:
+            merged[-1][1] = b
+        else:
+            merged.append([a, b])
+    return [[round(max(0.0, a - 1), 2), round(b + 1, 2)] for a, b in merged if b - a >= 4]
+
+
+def prep_game(cfg, src, s, e, n, log=print):
+    """Cut one match out of a recording (stream copy, no re-encode), transcribe it, and suggest skips."""
+    src = Path(src)
+    name = f"{slug(src)[:48]}_game{n}"
+    out_dir = BASE / "clips" / "games"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out = out_dir / f"{name}{src.suffix if src.suffix.lower() in ('.mp4', '.mkv', '.mov') else '.mp4'}"
+    wd = Path(cfg["work_dir"]) / name
+    wd.mkdir(parents=True, exist_ok=True)
+    if not out.exists():
+        log(f"cutting game {n} out of {src.name}")
+        subprocess.run([cfg["ffmpeg"], "-y", "-v", "error", "-ss", f"{s:.3f}", "-i", str(src), "-t", f"{e - s:.3f}",
+                        "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", "-avoid_negative_ts", "make_zero", str(out)],
+                       check=True, **NOWIN)
+    (wd / "shop.json").write_text("[]")
+    meta = load_meta(wd) if (wd / "clip.json").exists() else {}
+    meta.update({"source": str(out.resolve()), "kind": "long", "layout": "wide", "from": str(src), "range": [s, e]})
+    meta.setdefault("title", "")
+    save_meta(wd, meta)
+    log(f"transcribing game {n} (a full game takes a few minutes)")
+    write_captions(wd, transcribe(cfg, out, long=True))
+    (wd / "suggest.json").write_text(json.dumps(find_sinners(cfg, out, log)))
+    return name
 
 
 # ---------- video ----------
@@ -680,8 +863,36 @@ def layout_graph(cfg, layout, w, h, inp, shop=()):
     return g
 
 
+def is_long(wd):
+    try:
+        return load_meta(wd).get("kind") == "long"
+    except Exception:
+        return False
+
+
 def output_path(cfg, name):
-    return (Path(cfg["output_dir"]) / f"{name}_short.mp4").resolve()
+    long = is_long(Path(cfg["work_dir"]) / name)
+    return (Path(cfg["output_dir"]) / f"{name}_{'youtube' if long else 'short'}.mp4").resolve()
+
+
+def srt_time(t):
+    ms = int(round(max(0.0, t) * 1000))
+    return f"{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d},{ms % 1000:03d}"
+
+
+def write_srt(cfg, name):
+    """YouTube subtitle file for the edited video: captions that are switched on, timed to the cut video."""
+    wd = Path(cfg["work_dir"]) / name
+    meta = load_meta(wd)
+    dur = probe(cfg, meta["source"])[2]
+    caps = remap_captions([c for c in read_captions(wd) if c.get("on", True) and c["t"].strip()],
+                          kept(segments_of(meta, dur)))
+    lines = []
+    for i, c in enumerate(caps, 1):
+        lines += [str(i), f"{srt_time(c['s'])} --> {srt_time(c['e'])}", c["t"].strip(), ""]
+    out = output_path(cfg, name).with_suffix(".srt")
+    out.write_text("\n".join(lines), encoding="utf-8")
+    return out
 
 
 def stamp(wd, cfg=None):
@@ -706,7 +917,12 @@ def render(cfg, name, log=print):
     length = sum(g["e"] - g["s"] for g in ks)
     caps = remap_captions([c for c in read_captions(wd) if c.get("on", True)], ks)
     layout = meta.get("layout") or cfg["layout"]
-    (wd / "subs.ass").write_text(build_ass(cfg, caps, meta.get("title", ""), length, layout), encoding="utf-8")
+    long = meta.get("kind") == "long"
+    if long:
+        layout = "wide"
+        (wd / "subs.ass").write_text(build_wide_ass(cfg, caps if meta.get("burn") else [], w, h), encoding="utf-8")
+    else:
+        (wd / "subs.ass").write_text(build_ass(cfg, caps, meta.get("title", ""), length, layout), encoding="utf-8")
 
     g = []
     for i, k in enumerate(ks):
@@ -719,10 +935,14 @@ def render(cfg, name, log=print):
         g.append("[ac0]loudnorm=I=-14:TP=-1.5:LRA=11[ac]" if meta.get("normalize") else "[ac0]anull[ac]")
     else:
         g.append("".join(f"[v{i}]" for i in range(len(ks))) + f"concat=n={len(ks)}:v=1:a=0[vc]")
-    shop = remap_ranges(ensure_shop(cfg, wd, src), ks)
-    g += layout_graph(cfg, layout, w, h, "vc", shop)
     inputs = ["-i", str(src.resolve())]
-    bg = brand_geometry(cfg, layout, meta.get("title", ""))
+    if long:
+        g.append("[vc]null[pre]")
+        bg = None
+    else:
+        shop = remap_ranges(ensure_shop(cfg, wd, src), ks)
+        g += layout_graph(cfg, layout, w, h, "vc", shop)
+        bg = brand_geometry(cfg, layout, meta.get("title", ""))
     if bg and bg["logo"]:
         lg = bg["logo"]
         inputs += ["-loop", "1", "-i", str(brand_logo_path(cfg))]
@@ -740,6 +960,8 @@ def render(cfg, name, log=print):
             str(out)]
     log(f"rendering {name} ({layout}, {length:.1f}s, {len(ks)} part(s))")
     subprocess.run(cmd, check=True, cwd=wd, **NOWIN)   # cwd so the ass filter gets a plain relative path on Windows
+    if long:
+        write_srt(cfg, name)
     meta["rendered"] = stamp(wd, cfg)
     save_meta(wd, meta)
     return out
@@ -810,8 +1032,11 @@ def prep_one(cfg, clip, redo=False, log=print):
         return name, False
     wd.mkdir(parents=True, exist_ok=True)
     log(f"transcribing {clip.name}")
-    write_captions(wd, transcribe(cfg, clip))
+    long = is_long(wd)
+    write_captions(wd, transcribe(cfg, clip, long=long))
     meta = load_meta(wd) if (wd / "clip.json").exists() else {}
+    if long:
+        return name, True
     meta["source"] = str(clip.resolve())
     meta.setdefault("title", "")
     meta.setdefault("layout", cfg["layout"])

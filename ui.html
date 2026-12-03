@@ -53,6 +53,12 @@
   .tabs { display:flex; gap:4px; flex-wrap:wrap; justify-content:center; }
   .tabs button.on { border-color:var(--acc); color:var(--acc); }
   .phone { position:relative; height:min(66vh, 720px); aspect-ratio:9/16; background:#000; border-radius:12px; overflow:hidden; border:1px solid var(--line); }
+  .phone.wide { height:auto; width:min(52vw, 820px); aspect-ratio:16/9; }
+  .phone.wide .cap.widecap { font-weight:700; text-shadow:0 0 4px #000, 0 2px 3px #000; -webkit-text-stroke:0 !important; }
+  .sugg { position:absolute; top:22px; bottom:6px; border:2px dashed #e8a066; background:rgba(232,160,102,.18); border-radius:4px; cursor:pointer; z-index:4; }
+  .sugg:hover { background:rgba(232,160,102,.35); }
+  .suggbar { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin:6px 0; padding:6px 8px; border:1px dashed #e8a066; border-radius:8px; font-size:13px; }
+  .grow2 { flex:1; }
   .phone video { position:absolute; }
   .panel { position:absolute; overflow:hidden; }
   .panel > video { inset:0; width:100%; height:100%; object-fit:cover; }
@@ -189,6 +195,7 @@
 <header>
   <h1>clip<span>lock</span> <small id="ver" style="font-size:11px;color:var(--dim);font-weight:400"></small></h1>
   <button class="primary" id="scanBtn">Pick clips</button>
+  <button id="gameBtn" title="Pull a full match out of a stream recording for YouTube">Pick game</button>
   <input id="importPath" placeholder="or paste a video/folder path" style="width:240px">
   <button id="importBtn">Add</button>
   <label class="drop" id="drop">drop videos here <input type="file" id="fileIn" accept="video/*" multiple hidden></label>
@@ -203,6 +210,18 @@
 </div>
 
 
+
+<dialog id="gamePicker" style="width:min(1250px, 97vw)">
+  <h2 style="margin:0 0 4px">Pick a game</h2>
+  <div class="dim" style="margin-bottom:10px">Pick a stream recording, and cliplock finds the matches in it. Click a game to watch it, tick the ones worth uploading, then add them. Each one gets cut out, transcribed, and checked for Sinner's Sacrifice time to suggest as skips.</div>
+  <div class="pickwrap">
+    <div class="picklist" id="recList" style="flex:0 0 32%; grid-template-columns:1fr"></div>
+    <div class="picklist" id="gameList" style="flex:1 1 34%; grid-template-columns:1fr"></div>
+    <div class="pickprev" style="flex:1 1 34%"><video id="gameVid" controls playsinline></video><div class="dim">Preview starts 30s into the game.</div></div>
+  </div>
+  <div class="actions" style="margin-top:12px"><div class="spacer" style="flex:1"></div>
+    <button id="gameClose">Close</button><button class="primary" id="gameAdd">Add 0 games</button></div>
+</dialog>
 
 <dialog id="picker">
   <h2 style="margin:0 0 4px">Pick clips</h2>
@@ -222,6 +241,7 @@
   <h2 style="margin:0 0 6px">Settings</h2>
   <div class="dim" style="margin-bottom:10px">How a short looks (captions, title, badge, layout) is in the Style card next to each clip.</div>
   <div class="row"><label>Clip folder</label><input class="grow" id="sInbox" placeholder="C:/Users/you/Videos/Statlocker/clips"></div>
+  <div class="row"><label>Recordings</label><input class="grow" id="sRec" placeholder="where OBS saves full recordings (empty = the clip folder)"></div>
   <div class="row"><label>New clips</label>
     <select id="sLayout"><option value="crop">Full screen (crop)</option><option value="stack">Stack (title + gameplay + items)</option></select>
     <span class="dim">default layout</span></div>
@@ -331,7 +351,7 @@ function renderList(){
     const [cls, label] = S.busy.includes(c.name) ? ['busy','working...'] : c.up_to_date ? ['ok','rendered'] : c.has_output ? ['old','edited since render'] : ['','ready to edit'];
     const el = document.createElement('div'); el.className = 'clip' + (cur && cur.name===c.name ? ' sel' : '') + (listSel.has(c.name) ? ' picked' : '');
     el.innerHTML = `<input type="checkbox" class="ck" ${listSel.has(c.name) ? 'checked' : ''} title="Select">
-      <div class="n">${c.fav ? '<span class="star">★</span>' : ''}${esc(c.label || c.name)}</div>${c.label ? `<div class="sub">${esc(c.name)}</div>` : ''}<span class="badge ${cls}">${label}</span>`;
+      <div class="n">${c.fav ? '<span class="star">★</span>' : ''}${c.long ? '<span class="dim" title="full game for YouTube">▭ </span>' : ''}${esc(c.label || c.name)}</div>${c.label ? `<div class="sub">${esc(c.name)}</div>` : ''}<span class="badge ${cls}">${label}</span>`;
     el.querySelector('.ck').onclick = e => { e.stopPropagation(); e.target.checked ? listSel.add(c.name) : listSel.delete(c.name); renderListHead(); el.classList.toggle('picked', e.target.checked); };
     el.onclick = () => openClip(c.name);
     l.appendChild(el);
@@ -379,6 +399,7 @@ $('#pickHide').onclick = async () => {
   try { await post('/api/scan', {paths:[], hide}); toast(`Hid ${hide.length} clip(s)`); await openPicker(); refresh(); } catch(e){ toast(e.message); }
 };
 $('#scanBtn').onclick = openPicker;
+setupGamePicker();
 $('#importBtn').onclick = async () => { const p=$('#importPath').value.trim(); if(!p) return; try { const r = await post('/api/import', {path:p}); toast(`Transcribing ${r.queued} clip(s)...`); $('#importPath').value=''; refresh(); } catch(e){ toast(e.message); } };
 async function uploadFiles(files){ const fd = new FormData(); [...files].forEach(f => fd.append('files', f)); toast('Copying...'); try { const r = await api('/api/upload', {method:'POST', body:fd}); toast(`Transcribing ${r.queued} clip(s)...`); refresh(); } catch(e){ toast(e.message); } }
 $('#fileIn').onchange = e => uploadFiles(e.target.files);
@@ -437,6 +458,10 @@ function renderMain(){
         <div class="row"><label>Title</label><input class="grow" id="title" placeholder="top text, leave empty for none"></div>
         <div class="row"><label>Layout</label><select id="layout"><option value="crop">Full screen (crop)</option><option value="stack">Stack (title + gameplay + items)</option></select>
           <label style="width:auto;margin-left:8px"><input type="checkbox" id="norm"> Even out loudness</label></div>
+        <div class="row" id="longRow" style="display:none"><label>YouTube</label>
+          <label style="width:auto"><input type="checkbox" id="burn"> Burn captions into the video</label>
+          <button id="srtBtn" title="Write the .srt subtitle file for your current cuts and captions">Export .srt</button>
+          <span class="dim">Render makes the video and the .srt. Upload the .srt in YouTube Studio under Subtitles.</span></div>
         <div class="actions">
           <button class="primary" id="renderBtn">Save + render</button>
           <button id="saveBtn">Save</button>
@@ -491,6 +516,7 @@ function renderMain(){
       </div>
     </div>
     <div class="card tlcard"><h3>Timeline <span class="dim">hover a button to see its shortcut</span></h3>
+      <div class="suggbar" id="suggBar" style="display:none"></div>
       <div class="tbar">
         <div class="grp"><button id="undoBtn" title="Undo (Ctrl+Z)">↶ Undo</button><button id="redoBtn" title="Redo (Ctrl+Shift+Z or Ctrl+Y)">↷ Redo</button></div>
         <div class="grp"><button id="toolSel" title="Select tool (A): click parts to select, shift-click to add">⬚ Select <span class="k">A</span></button>
@@ -545,6 +571,7 @@ function renderMain(){
   setTool(tool);
   setupTimeline();
   setupStyle();
+  setupLong();
   $('#vid').src = `/media/source/${enc()}`; ['#bgv','#itv','#itv2','#itv3','#hpv'].forEach(x => $(x).src = $('#vid').src);
   setTab(); renderCaps(); resetHistory(); renderTimeline(); updateStatus();
   if(cur.shop == null) pollShop(cur.name);
@@ -623,6 +650,12 @@ function applyLayout(){
   const ph = $('#phone'); if(!ph || !cur) return;
   const H = ph.clientHeight, W = ph.clientWidth, k = H / 1920, layout = $('#layout').value;
   const game = $('#game'), items = $('#items'), bgv = $('#bgv');
+  if(layout === 'wide'){
+    Object.assign(game.style, {left:'0', top:'0', width:'100%', height:'100%'});
+    items.style.display = 'none'; bgv.style.display = 'none'; $('#hp').style.display = 'none'; $('#hp').dataset.on = '';
+    const v = $('#vid'); slaves().forEach(x => { x.currentTime = v.currentTime; if(!v.paused) x.play().catch(()=>{}); });
+    return updateOverlay();
+  }
   if(layout === 'crop'){
     Object.assign(game.style, {left:'0', top:'0', width:'100%', height:'100%'});
     items.style.display = 'none'; bgv.style.display = 'none';
@@ -667,6 +700,12 @@ function updateOverlay(){
   const yc = typeof cfg.caption_y==='object' ? (cfg.caption_y[layout] ?? 0.68) : cfg.caption_y;
   const cap = $('#cap'), ttl = $('#ttl');
   cap.style.display = ttl.style.display = src ? '' : 'none';
+  cap.classList.toggle('widecap', layout === 'wide');
+  if(layout === 'wide'){
+    ttl.style.display = 'none'; $('#brand').style.display = 'none';
+    Object.assign(cap.style, {top:'88%', left:'50%', fontSize:(H*0.055)+'px', lineHeight:'1.2', fontFamily:`"${cfg.caption_font}", Arial, sans-serif`, webkitTextStroke:'0'});
+    return;
+  }
   Object.assign(cap.style, {top:(yc*100)+'%', fontSize:(H*cfg.caption_size/1920/fk(cfg.caption_font))+'px', lineHeight:String(fk(cfg.caption_font)), fontFamily:`"${cfg.caption_font}", "Arial Black", sans-serif`,
     webkitTextStroke:`${(2*cfg.caption_outline_w/cfg.caption_size).toFixed(3)}em #${cfg.caption_outline}`});
   const pl = (cfg.positions || {})[layout] || {}, tp = pl.title || titleDefault(layout);
@@ -757,8 +796,10 @@ function renderTimeline(){
   if(cur.shop && cur.shop.length)
     html += `<div class="shopmarks">${cur.shop.map(([a, b]) => `<i style="left:${pct(a)};width:${pct(b-a)}" title="shop open: HP bar hidden, items read from higher up"></i>`).join('')}</div>`;
   html += `<div class="capmarks">${caps.filter(c => c.on !== false).map(c => `<i style="left:${pct(c.s)};width:${pct(Math.max(0.05, c.e-c.s))}"></i>`).join('')}</div>`;
+  html += suggestHtml(pct);
   html += `<div class="ghost" id="ghost"></div><div class="ph" id="ph" style="left:${pct($('#vid')?.currentTime || 0)}"></div>`;
   tl.innerHTML = html;
+  bindSuggest();
   const ss = selected(), first = ss[0];
   const keptSel = ss.filter(g => g.keep);
   $('#vol').disabled = !keptSel.length;
@@ -769,7 +810,7 @@ function renderTimeline(){
   $('#selInfo').textContent = ss.length > 1 ? `${ss.length} parts selected (${ss.reduce((a, g) => a + g.e - g.s, 0).toFixed(1)}s)`
     : first ? `Part ${[...sel][0] + 1} of ${segs.length}: ${first.s.toFixed(2)}s to ${first.e.toFixed(2)}s${first.keep ? '' : ' (removed)'}` : '';
   const len = segs.filter(x => x.keep).reduce((a, x) => a + x.e - x.s, 0), parts = segs.filter(x => x.keep).length;
-  $('#lenLab').innerHTML = `Short length <b>${len.toFixed(1)}s</b>${parts > 1 ? ` <span class="dim">(${parts} parts)</span>` : ''}`;
+  $('#lenLab').innerHTML = `${cur.kind === 'long' ? 'Video' : 'Short'} length <b>${cur.kind === 'long' ? hms(len) : len.toFixed(1) + 's'}</b>${parts > 1 ? ` <span class="dim">(${parts} parts)</span>` : ''}`;
   $('#undoBtn').disabled = !hist.length; $('#redoBtn').disabled = !fut.length;
   markCutCaps();
 }
@@ -880,6 +921,7 @@ function updateStatus(){
 }
 async function save(){
   const body = { title:$('#title').value, layout:$('#layout').value, normalize:$('#norm').checked, segments:segs, captions:caps };
+  if(cur.kind === 'long'){ body.burn = $('#burn').checked; body.suggest = cur.suggest || []; }
   const info = await post(`/api/clip/${enc()}`, body);
   Object.assign(cur, info); dirty = false; sortCaps(); renderCaps(); updateStatus(); refresh();
 }
@@ -893,6 +935,99 @@ function fillBrandPos(){
   $('#bPos').innerHTML = BRAND_SPOTS[layout].map(([v, n]) => `<option value="${v}">${n}</option>`).join('');
   $('#bPos').value = brandSpot(layout);
   $('#bPosFor').textContent = layout === 'stack' ? 'for stack' : 'for full screen';
+}
+
+// ---------- long-form (full games for YouTube) ----------
+function setupLong(){
+  const long = cur.kind === 'long';
+  $('#phone').classList.toggle('wide', long);
+  $('#longRow').style.display = long ? '' : 'none';
+  if(!long) return;
+  const lay = $('#layout'); lay.innerHTML = '<option value="wide">Full game, 16:9 (YouTube)</option>'; lay.value = 'wide'; lay.disabled = true;
+  $('#title').closest('.row').style.display = 'none';
+  $('#moveBtn').style.display = 'none';
+  const style = [...document.querySelectorAll('.card h3')].find(h => h.textContent.startsWith('Style')); if(style) style.closest('.card').style.display = 'none';
+  $('#tOut').textContent = 'Rendered video';
+  $('#renderBtn').textContent = 'Save + render video';
+  $('#burn').checked = !!cur.burn; $('#burn').onchange = () => markDirty();
+  $('#srtBtn').onclick = async () => { await save(); const r = await post(`/api/clip/${enc()}/srt`); toast('Saved ' + r.path.split(/[\\/]/).pop() + ' in the shorts folder'); };
+  applyLayout(); renderTimeline();
+}
+// suggested skips (Sinner's Sacrifice): click one to cut it, right-click to dismiss
+function cutRange(a, b){
+  a = Math.max(0, a); b = Math.min(cur.duration, b);
+  for(const t of [a, b]){ const i = segs.findIndex(g => t > g.s + 0.05 && t < g.e - 0.05); if(i >= 0){ const g = segs[i]; segs.splice(i, 1, {...g, e:+t.toFixed(2)}, {...g, s:+t.toFixed(2)}); } }
+  segs.forEach(g => { if(g.s >= a - 0.06 && g.e <= b + 0.06) g.keep = false; });
+  if(!segs.some(g => g.keep)) segs.forEach(g => g.keep = true);
+}
+function dropSuggest(i){ cur.suggest = (cur.suggest || []).filter((_, j) => j !== i); }
+function suggestHtml(pct){
+  if(cur.kind !== 'long' || !(cur.suggest || []).length) return '';
+  return cur.suggest.map(([a, b], i) => `<div class="sugg" data-si="${i}" style="left:${pct(a)};width:${pct(b - a)}" title="Suggested skip: looks like a Sinner's Sacrifice (${(b - a).toFixed(0)}s). Click to cut it, right-click to ignore."></div>`).join('');
+}
+function bindSuggest(){
+  document.querySelectorAll('.sugg').forEach(el => {
+    el.addEventListener('pointerdown', e => e.stopPropagation());
+    el.onclick = e => { e.stopPropagation(); const i = +el.dataset.si, [a, b] = cur.suggest[i]; cutRange(a, b); dropSuggest(i); markDirty(); renderTimeline(); };
+    el.oncontextmenu = e => { e.preventDefault(); e.stopPropagation(); dropSuggest(+el.dataset.si); markDirty(); renderTimeline(); };
+  });
+  const bar = $('#suggBar'); if(!bar) return;
+  const n = (cur.suggest || []).length;
+  bar.style.display = cur.kind === 'long' && n ? '' : 'none';
+  if(!n) return;
+  const total = cur.suggest.reduce((t, [a, b]) => t + b - a, 0);
+  bar.innerHTML = `<b>${n} suggested skip${n > 1 ? 's' : ''}</b><span class="dim">(Sinner's Sacrifice, ${Math.round(total)}s total). Dashed orange on the timeline: click one to cut it, right-click to ignore it.</span><span class="grow2"></span>
+    <button id="suggNext">Jump to next</button><button id="suggAll">Cut all</button><button id="suggNone">Ignore all</button>`;
+  $('#suggAll').onclick = () => { cur.suggest.forEach(([a, b]) => cutRange(a, b)); cur.suggest = []; markDirty(); renderTimeline(); };
+  $('#suggNone').onclick = () => { cur.suggest = []; markDirty(); renderTimeline(); };
+  $('#suggNext').onclick = () => { const t = $('#vid').currentTime, nx = cur.suggest.find(([a]) => a > t + 0.5) || cur.suggest[0]; seek(Math.max(0, nx[0] - 2)); };
+}
+
+// ---------- pick a game out of a recording ----------
+let recItems = [], gameItems = [], gamePicked = new Set(), recSel = null;
+const hms = x => { x = Math.max(0, Math.round(x)); const h = Math.floor(x / 3600), m = Math.floor(x % 3600 / 60), s2 = x % 60; return (h ? h + ':' + String(m).padStart(2,'0') : m) + ':' + String(s2).padStart(2,'0'); };
+async function openGamePicker(){
+  try { recItems = await api('/api/recordings'); }
+  catch(e){ toast(e.message); if(/Settings/.test(e.message)) openSettings(); return; }
+  recSel = null; gameItems = []; gamePicked = new Set();
+  $('#recList').innerHTML = recItems.length ? recItems.map((r, i) => `<div class="pick" data-i="${i}">
+      <img loading="lazy" src="/media/inbox-thumb?path=${encodeURIComponent(r.path)}" alt=""><span class="len">${hms(r.duration)}</span>
+      <div class="meta"><b title="${esc(r.name)}">${esc(r.name)}</b><span class="dim">${new Date(r.mtime * 1000).toLocaleString()}</span></div></div>`).join('')
+    : '<div class="dim">No recordings longer than 5 minutes in your recordings folder. Set it in Settings.</div>';
+  $('#recList').querySelectorAll('.pick').forEach(el => el.onclick = () => scanRecording(+el.dataset.i));
+  $('#gameList').innerHTML = '<div class="dim">Pick a recording on the left.</div>'; $('#gameVid').removeAttribute('src');
+  gameCount(); $('#gamePicker').showModal();
+}
+function gameCount(){ $('#gameAdd').textContent = `Add ${gamePicked.size} game${gamePicked.size === 1 ? '' : 's'}`; $('#gameAdd').disabled = !gamePicked.size; }
+async function scanRecording(i){
+  recSel = recItems[i]; gamePicked = new Set(); gameCount();
+  document.querySelectorAll('#recList .pick').forEach((el, j) => el.classList.toggle('view', j === i));
+  $('#gameList').innerHTML = '<div class="dim">Finding games… this reads only keyframes, so it takes seconds to about a minute for a long stream.</div>';
+  try { gameItems = await post('/api/recordings/scan', {path: recSel.path}); }
+  catch(e){ $('#gameList').innerHTML = `<div class="dim">${esc(e.message)}</div>`; return; }
+  if(!gameItems.length){ $('#gameList').innerHTML = '<div class="dim">No full matches found in this recording (it looks for the in-game hero bar; Street Brawl isn\'t detected yet).</div>'; return; }
+  $('#gameList').innerHTML = gameItems.map((g, j) => `<div class="pick gcard" data-j="${j}">
+      <div style="display:flex">${[0.2, 0.5, 0.8].map(f => `<img loading="lazy" style="width:33.33%" src="/media/inbox-thumb?path=${encodeURIComponent(recSel.path)}&t=${Math.round(g.s + (g.e - g.s) * f)}" alt="">`).join('')}</div>
+      <input type="checkbox" data-j="${j}" ${g.added ? 'disabled' : ''}><span class="len">${hms(g.e - g.s)}</span>
+      <div class="meta"><b>Game ${g.n}${g.added ? ' · already added' : ''}</b><span class="dim">${hms(g.s)} to ${hms(g.e)} in the recording</span></div></div>`).join('');
+  $('#gameList').querySelectorAll('.gcard').forEach(el => el.onclick = e => {
+    const j = +el.dataset.j, g = gameItems[j];
+    if(e.target.tagName === 'INPUT'){ e.target.checked ? gamePicked.add(j) : gamePicked.delete(j); el.classList.toggle('on', e.target.checked); gameCount(); return; }
+    document.querySelectorAll('.gcard').forEach(x => x.classList.toggle('view', x === el));
+    const v = $('#gameVid'); v.onloadedmetadata = () => { v.currentTime = Math.min(g.e - 1, g.s + 30); v.play().catch(()=>{}); };
+    v.src = `/media/inbox?path=${encodeURIComponent(recSel.path)}`;
+  });
+}
+function setupGamePicker(){
+  $('#gameBtn').onclick = openGamePicker;
+  const close = () => { $('#gameVid').pause(); $('#gameVid').removeAttribute('src'); $('#gamePicker').close(); };
+  $('#gameClose').onclick = close;
+  $('#gamePicker').addEventListener('cancel', () => $('#gameVid').pause());
+  $('#gameAdd').onclick = async () => {
+    const games = [...gamePicked].map(j => gameItems[j]);
+    try { const r = await post('/api/games/add', {path: recSel.path, games}); toast(`Adding ${r.queued} game(s): cutting, transcribing and looking for skips. A full game takes a few minutes.`); close(); refresh(); }
+    catch(e){ toast(e.message); }
+  };
 }
 
 // ---------- move things: drag title / badge / captions / HP bar, saved per layout ----------
@@ -973,6 +1108,7 @@ function tick(){
     if(i < 0){ cap.innerHTML = moving ? 'CAPTIONS GO HERE' : ''; if(moving) cap.style.color = '#fff'; }
     else {
       const c = caps[i]; let words = c.t.trim().split(/\s+/).filter(Boolean);
+      if(cur.kind === 'long'){ cap.style.color = '#fff'; cap.textContent = c.t.trim(); return; }   // plain subtitles, like the .srt
       if(cfg.caption_upper) words = words.map(w => w.toUpperCase());
       const k = Math.min(words.length - 1, Math.floor((t - c.s) / ((c.e - c.s) / words.length)));
       cap.style.color = spkColor(c.spk || 0);
@@ -1222,7 +1358,7 @@ function setupStyle(){
 // ---------- app settings ----------
 function openSettings(){
   const c = cfg;
-  $('#sInbox').value = c.inbox || ''; $('#sLayout').value = c.layout; $('#sModel').value = c.whisper_model; $('#sWords').value = c.max_words;
+  $('#sInbox').value = c.inbox || ''; $('#sRec').value = c.recordings || ''; $('#sLayout').value = c.layout; $('#sModel').value = c.whisper_model; $('#sWords').value = c.max_words;
   const r = c.items_rect || [0.005, 0.86, 0.27, 0.135]; ['rx','ry','rw','rh'].forEach((id, i) => $('#'+id).value = r[i]);
   const hr = c.hp_rect || [0.2083, 0.6157, 0.1042, 0.2639]; ['hx','hy','hw','hh'].forEach((id, i) => $('#'+id).value = hr[i]);
   $('#hsz').value = c.hp_height || 360; $('#shopDy').value = c.shop_items_dy ?? -0.036; $('#shopTrim').value = c.shop_top_dy ?? -0.0296;
@@ -1239,7 +1375,7 @@ $('#previewBox').onclick = () => {
   const img = $('#gridImg'); img.style.display = 'block'; img.src = `/api/frame/${enc()}?t=${t.toFixed(2)}&rect=${encodeURIComponent(JSON.stringify(rect()))}&hp=${encodeURIComponent(JSON.stringify(hpRect()))}&v=${Date.now()}`;
 };
 $('#sSave').onclick = async () => {
-  const body = { inbox:$('#sInbox').value.trim().replace(/^"|"$/g, ''), layout:$('#sLayout').value, whisper_model:$('#sModel').value,
+  const body = { inbox:$('#sInbox').value.trim().replace(/^"|"$/g, ''), recordings:$('#sRec').value.trim().replace(/^"|"$/g, ''), layout:$('#sLayout').value, whisper_model:$('#sModel').value,
     max_words:+$('#sWords').value, items_rect:rect(), hp_rect:hpRect(), hp_height:+$('#hsz').value, shop_items_dy:+$('#shopDy').value, shop_top_dy:+$('#shopTrim').value };
   try { cfg = await post('/api/config', body); toast('Settings saved'); $('#settings').close(); await refreshGeometry(); refresh(); }
   catch(e){ toast(e.message); }

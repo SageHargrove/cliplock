@@ -74,7 +74,7 @@ def clip_info(c, name):
     return {"name": name, "source": meta["source"], "title": meta.get("title", ""), "layout": meta.get("layout"),
             "normalize": bool(meta.get("normalize")), "has_output": out.exists(),
             "up_to_date": rendered, "output": str(out), "mtime": (p / "clip.json").stat().st_mtime,
-            "fav": bool(lm.get("fav")), "label": lm.get("label") or ""}
+            "fav": bool(lm.get("fav")), "label": lm.get("label") or "", "long": meta.get("kind") == "long"}
 
 
 def busy_names():
@@ -127,12 +127,24 @@ def inbox_new(c, have=None):
 
 
 def in_inbox(c, raw):
+    """A file inside the clip folder or the recordings folder (the only places the picker may serve from)."""
     try:
         f = Path(raw).resolve()
-        f.relative_to(Path(c["inbox"]).resolve())
-        return f if f.is_file() else None
-    except (ValueError, OSError):
+    except OSError:
         return None
+    for root in (c.get("inbox"), c.get("recordings")):
+        if not root:
+            continue
+        try:
+            f.relative_to(Path(root).resolve())
+            return f if f.is_file() else None
+        except (ValueError, OSError):
+            continue
+    return None
+
+
+def rec_root(c):
+    return c.get("recordings") or c.get("inbox")
 
 
 @app.get("/api/inbox")
@@ -146,6 +158,67 @@ def inbox_list():
         out.append({"path": str(f), "name": f.stem, "mtime": st.st_mtime, "size": st.st_size,
                     "duration": shorts.clip_length(c, f)})
     return jsonify(out)
+
+
+@app.get("/api/recordings")
+def recordings():
+    c = cfg()
+    root = rec_root(c)
+    if not root or not Path(root).exists():
+        return jsonify({"error": "Set your recordings folder in Settings first."}), 400
+    games_dir = (shorts.BASE / "clips" / "games").resolve()
+    out = []
+    for f in Path(root).rglob("*"):
+        if f.suffix.lower() not in shorts.VIDEO_EXT or games_dir in f.resolve().parents:
+            continue
+        try:
+            st = f.stat()
+            if time.time() - st.st_mtime < 15:
+                continue   # still being written
+        except OSError:
+            continue
+        n = shorts.clip_length(c, f)
+        if n and n >= shorts.GAME_MIN:
+            out.append({"path": str(f), "name": f.stem, "mtime": st.st_mtime, "duration": n})
+    return jsonify(sorted(out, key=lambda x: x["mtime"], reverse=True))
+
+
+@app.post("/api/recordings/scan")
+def recordings_scan():
+    c = cfg()
+    f = in_inbox(c, (request.get_json(force=True) or {}).get("path", ""))
+    if not f:
+        return jsonify({"error": "That recording isn't in your recordings folder."}), 400
+    games = shorts.scan_games(c, f)
+    have = {p.name for p in Path(c["work_dir"]).iterdir()}
+    base = shorts.slug(f)[:48]
+    for i, g in enumerate(games, 1):
+        g["n"] = i
+        g["added"] = f"{base}_game{i}" in have
+    return jsonify(games)
+
+
+@app.post("/api/games/add")
+def games_add():
+    c = cfg()
+    b = request.get_json(force=True) or {}
+    f = in_inbox(c, b.get("path", ""))
+    if not f:
+        return jsonify({"error": "That recording isn't in your recordings folder."}), 400
+    n = 0
+    for g in b.get("games") or []:
+        name = f"{shorts.slug(f)[:48]}_game{int(g['n'])}"
+        add_job("game", name, lambda j, g=g: shorts.prep_game(cfg(), f, float(g["s"]), float(g["e"]), int(g["n"]),
+                                                            log=lambda m: j.update(msg=m)))
+        n += 1
+    return jsonify({"queued": n})
+
+
+@app.post("/api/clip/<name>/srt")
+def export_srt(name):
+    wd(name)
+    out = shorts.write_srt(cfg(), name)
+    return jsonify({"path": str(out)})
 
 
 @app.get("/media/inbox")
@@ -165,10 +238,12 @@ def media_inbox_thumb():
     d = Path(c["work_dir"]) / "_thumbs"     # inside the work folder: gitignored and kept by updates
     d.mkdir(exist_ok=True)
     st = f.stat()
-    out = d / f"{shorts.slug(f)}_{int(st.st_mtime)}.jpg"
+    at = request.args.get("t", type=float)
+    out = d / f"{shorts.slug(f)}_{int(st.st_mtime)}{'' if at is None else '_' + str(int(at))}.jpg"
     if not out.exists():
         n = shorts.clip_length(c, f) or 4
-        subprocess.run([c["ffmpeg"], "-v", "error", "-y", "-ss", f"{n * 0.4:.2f}", "-i", str(f), "-frames:v", "1",
+        t = n * 0.4 if at is None else max(0.0, min(n - 1, at))
+        subprocess.run([c["ffmpeg"], "-v", "error", "-y", "-ss", f"{t:.2f}", "-i", str(f), "-frames:v", "1",
                         "-vf", "scale=320:-2", "-q:v", "5", str(out)], **shorts.NOWIN)
     if not out.exists():
         abort(404)
@@ -236,7 +311,9 @@ def get_clip(name):
                 width=w, height=h, has_audio=has_audio, stack=shorts.stack_geometry(c, w, h),
                 hp={lay: shorts.hp_geometry(c, lay, w, h) for lay in ("crop", "stack")},
                 brand={lay: shorts.brand_geometry(c, lay, meta.get("title", "")) for lay in ("crop", "stack")},
-                shop=shorts.read_shop(p))
+                shop=shorts.read_shop(p), kind=meta.get("kind", "short"), burn=bool(meta.get("burn")),
+                suggest=json.loads((p / "suggest.json").read_text()) if (p / "suggest.json").exists() else [],
+                srt=str(shorts.output_path(c, name).with_suffix(".srt")))
     if info["shop"] is None and name not in busy_names():
         src = meta["source"]
         add_job("shop check", name, lambda j: shorts.ensure_shop(c, p, src))
@@ -253,6 +330,10 @@ def save_clip(name):
             meta[k] = b[k]
     if "normalize" in b:
         meta["normalize"] = bool(b["normalize"])
+    if "burn" in b:
+        meta["burn"] = bool(b["burn"])
+    if "suggest" in b:   # suggestions the user dismissed or applied are dropped from the list
+        (p / "suggest.json").write_text(json.dumps([[float(x), float(y)] for x, y in b["suggest"]]))
     if "segments" in b:
         segs = sorted(({"s": round(float(g["s"]), 3), "e": round(float(g["e"]), 3), "keep": bool(g.get("keep", True)),
                         "vol": round(max(0.0, min(4.0, float(g.get("vol", 1)))), 2)} for g in b["segments"]),
@@ -375,7 +456,7 @@ def set_config():
     allowed = {"inbox", "layout", "whisper_model", "max_words", "caption_upper", "caption_font", "caption_size",
                "speaker_colors", "caption_highlight", "caption_outline", "caption_outline_w", "caption_y",
                "title_font", "title_size", "title_color", "title_outline", "stack_bg", "items_rect", "items_fit", "hp_rect", "hp_height", "hp_layouts",
-               "brand_enabled", "brand_text", "brand_size", "brand_pos", "hp_side", "shop_detect", "positions", "title_italic", "shop_items_dy", "shop_top_dy", "shop_split", "title_y_crop", "title_fade", "looks", "look", "saved"}
+               "brand_enabled", "brand_text", "brand_size", "brand_pos", "hp_side", "shop_detect", "positions", "title_italic", "shop_items_dy", "shop_top_dy", "shop_split", "title_y_crop", "title_fade", "looks", "look", "saved", "recordings"}
     shorts.save_cfg({k: v for k, v in b.items() if k in allowed})
     return jsonify(cfg())
 
