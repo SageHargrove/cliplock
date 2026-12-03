@@ -32,7 +32,7 @@ DEFAULTS = {
     "caption_upper": True,
     "caption_font": "Arial Black",
     "caption_size": 84,
-    "speaker_colors": ["FFFFFF", "5CE1E6", "FF8FB1", "B9F27C"],   # speaker 1, 2, 3, 4
+    "speaker_colors": ["FFFFFF", "5CE1E6", "FF8FB1", "B9F27C", "FFB347", "C59BFF"],   # one per speaker; add more in Style
     "caption_highlight": "FFE600",
     "caption_outline": "000000",
     "caption_outline_w": 7,
@@ -99,6 +99,9 @@ def load_cfg(path=None):
     p = cfg_path(path)
     if p.exists():
         cfg.update(json.loads(p.read_text(encoding="utf-8")))
+    sc = cfg.get("speaker_colors") or []
+    if len(sc) < 6 and [x.upper() for x in sc] == DEFAULTS["speaker_colors"][:len(sc)]:
+        cfg["speaker_colors"] = DEFAULTS["speaker_colors"]     # old 4-color default -> 6 (a team is 6 players)
     for k in ("work_dir", "output_dir", "upload_dir"):
         d = Path(cfg[k])
         cfg[k] = str(d if d.is_absolute() else BASE / d)
@@ -566,7 +569,7 @@ def scan_games(cfg, src, log=print):
     src = Path(src)
     st = src.stat()
     cache = Path(cfg["work_dir"]) / "_scans" / f"{slug(src)}.json"
-    key = [st.st_size, int(st.st_mtime)]
+    key = [st.st_size, int(st.st_mtime), 3]     # bump the last number when the detection changes
     if cache.exists():
         c = json.loads(cache.read_text())
         if c.get("key") == key:
@@ -599,7 +602,30 @@ def scan_games(cfg, src, log=print):
         else:
             merged.append([a, b])
     dur = probe(cfg, src)[2]
-    games = [{"s": round(max(0.0, a - 5), 2), "e": round(min(dur, b + 12), 2)} for a, b in merged if b - a >= GAME_MIN]
+    # Start: the spawn countdown right before the match clock starts (~30 s before 0:00).
+    raw = s > 1.0
+    games = []
+    for a, b in merged:
+        if b - a < GAME_MIN:
+            continue
+        idx = np.where((ts >= a) & (ts <= b) & raw)[0]
+        start, runs = a, []
+        for k in idx:   # group strong-HUD keyframes that are less than 6 s apart
+            if runs and ts[k] - ts[runs[-1][-1]] < 6:
+                runs[-1].append(k)
+            else:
+                runs.append([k])
+        # the first long stretch is real play; the spawn countdown sits just before it (a short run within ~30 s,
+        # ~25-40 s in all). Anything further back (a lobby or practice area while players load) isn't the match.
+        g = next((k for k, run in enumerate(runs) if ts[run[-1]] - ts[run[0]] >= 60), None)
+        if g is not None:
+            play = float(ts[runs[g][0]])
+            start = play
+            for run in reversed(runs[:g]):
+                if start - ts[run[-1]] > 30 or play - ts[run[0]] > 55:
+                    break
+                start = float(ts[run[0]])
+        games.append({"s": round(max(0.0, start - 5), 2), "e": round(min(dur, b + 1), 2)})
     cache.parent.mkdir(parents=True, exist_ok=True)
     cache.write_text(json.dumps({"key": key, "games": games}))
     return games

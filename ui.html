@@ -136,6 +136,12 @@
   .pbar .track { position:absolute; left:0; right:0; height:4px; background:rgba(255,255,255,.3); border-radius:2px; transition:height .1s; }
   .pbar:hover .track { height:6px; }
   .pbar .fill { position:absolute; left:0; height:100%; background:#e03a2f; border-radius:2px; }
+  .hovthumb { position:fixed; z-index:1000; pointer-events:none; display:none; transform:translate(-50%, -100%); text-align:center; }
+  .hovthumb canvas { width:192px; height:108px; border:2px solid #fff; border-radius:6px; background:#000; display:block; }
+  .hovthumb span { display:inline-block; margin-top:4px; color:#fff; font:600 13px system-ui; text-shadow:0 1px 3px #000; }
+  .gplayer { position:relative; background:#000; border-radius:8px; overflow:hidden; }
+  .gplayer video { width:100%; aspect-ratio:16/9; display:block; background:#000; cursor:pointer; }
+  .gplayer .pctl { opacity:1; position:static; background:#111; padding:6px 10px 6px; }
   .pbar .knob { position:absolute; width:12px; height:12px; margin-left:-6px; border-radius:50%; background:#e03a2f; transform:scale(0); transition:transform .1s; }
   .pbar:hover .knob { transform:scale(1); }
   .prow { display:flex; align-items:center; gap:6px; margin-top:2px; }
@@ -217,7 +223,11 @@
   <div class="pickwrap">
     <div class="picklist" id="recList" style="flex:0 0 32%; grid-template-columns:1fr"></div>
     <div class="picklist" id="gameList" style="flex:1 1 34%; grid-template-columns:1fr"></div>
-    <div class="pickprev" style="flex:1 1 34%"><video id="gameVid" controls playsinline></video><div class="dim">Preview starts 30s into the game.</div></div>
+    <div class="pickprev" style="flex:1 1 34%">
+      <div class="gplayer"><video id="gameVid" playsinline></video>
+        <div class="pctl"><div class="pbar" id="gBar"><div class="track"><div class="fill" id="gFill"></div></div><div class="knob" id="gKnob"></div></div>
+          <div class="prow"><button class="ic" id="gPlay"></button><span class="ptime" id="gTime">0:00 / 0:00</span></div></div></div>
+      <div class="dim" id="gHint">Click the recording to scrub all of it, or a game to scrub just that game.</div></div>
   </div>
   <div class="actions" style="margin-top:12px"><div class="spacer" style="flex:1"></div>
     <button id="gameClose">Close</button><button class="primary" id="gameAdd">Add 0 games</button></div>
@@ -479,9 +489,9 @@ function renderMain(){
         <div class="spane on" data-p="cap">
           <div class="row"><label>Font</label><select id="sCapFont" class="fontsel"></select><span class="dim">size</span><input type="number" id="sSize" min="30" max="180">
             <label style="width:auto"><input type="checkbox" id="sUpper"> ALL CAPS</label></div>
-          <div class="row"><label>Speakers</label><span class="dim">1</span><input type="color" id="sp0"><span class="dim">2</span><input type="color" id="sp1">
-            <span class="dim">3</span><input type="color" id="sp2"><span class="dim">4</span><input type="color" id="sp3">
-            <span class="dim" style="margin-left:8px">highlight</span><input type="color" id="sHl"></div>
+          <div class="row"><label>Speakers</label><span id="spList" style="display:flex;gap:4px;align-items:center;flex-wrap:wrap"></span>
+            <button id="spAdd" title="Add a speaker color">+</button><button id="spDel" title="Remove the last speaker color">−</button></div>
+          <div class="row"><label>Highlight</label><input type="color" id="sHl"><span class="dim">the word being said right now</span></div>
           <div class="row"><label>Outline</label><input type="color" id="sOut"><span class="dim">thickness</span><input type="number" id="sOutW" min="0" max="16"></div>
           <div class="row"><label>Height</label><span class="dim">full screen</span><input type="number" id="sYcrop" step="0.01" min="0.1" max="0.9">
             <span class="dim">stack</span><input type="number" id="sYstack" step="0.01" min="0.1" max="0.9"><span class="dim">keep under ~0.8</span></div>
@@ -618,6 +628,7 @@ function setupPlayer(){
   const scrub = e => { const r = bar.getBoundingClientRect(), f = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)); seek(fromShort(f * shortLen()) + 0.001); };
   bar.addEventListener('pointerdown', e => { bar.setPointerCapture(e.pointerId); scrub(e); bar.onpointermove = scrub; });
   bar.addEventListener('pointerup', () => bar.onpointermove = null);
+  hoverThumbs(bar, () => $('#vid')?.src, f => fromShort(f * shortLen()), f => mmss(f * shortLen()));
 }
 function updatePlayer(t){
   const L = shortLen(), x = toShort(t), f = L ? Math.min(1, x / L) * 100 : 0;
@@ -983,7 +994,57 @@ function bindSuggest(){
   $('#suggNext').onclick = () => { const t = $('#vid').currentTime, nx = cur.suggest.find(([a]) => a > t + 0.5) || cur.suggest[0]; seek(Math.max(0, nx[0] - 2)); };
 }
 
+// ---------- hover preview on seek bars (like YouTube): a frame and its time ----------
+function hoverThumbs(bar, getSrc, timeAt, label){
+  // a modal dialog sits above the page, so the tip must live inside the bar's dialog to be seen
+  const host = bar.closest('dialog') || document.body;
+  let tip = [...host.children].find(x => x.classList.contains('hovthumb'));
+  if(!tip){ tip = document.createElement('div'); tip.className = 'hovthumb'; tip.innerHTML = '<canvas width="320" height="180"></canvas><span></span>'; host.appendChild(tip); }
+  const tv = document.createElement('video'); tv.muted = true; tv.preload = 'auto'; tv.style.display = 'none'; document.body.appendChild(tv);
+  let want = null, busy = false;
+  const draw = () => { try { tip.querySelector('canvas').getContext('2d').drawImage(tv, 0, 0, 320, 180); } catch(e){} };
+  const go = () => { if(busy || want == null) return; busy = true; const t = want; want = null; tv.currentTime = t; };
+  tv.addEventListener('seeked', () => { draw(); busy = false; go(); });
+  bar.addEventListener('pointermove', e => {
+    const src = getSrc(); if(!src) return;
+    if(tv.dataset.src !== src){ tv.dataset.src = src; tv.src = src; busy = false; }
+    const r = bar.getBoundingClientRect(), f = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), t = timeAt(f);
+    tip.style.display = 'block'; tip.style.left = Math.max(r.left + 98, Math.min(r.right - 98, e.clientX)) + 'px'; tip.style.top = (r.top - 8) + 'px';
+    tip.querySelector('span').textContent = label(f, t);
+    want = Math.max(0, t); go();
+  });
+  bar.addEventListener('pointerleave', () => { tip.style.display = 'none'; });
+}
+
 // ---------- pick a game out of a recording ----------
+// the preview player only covers the picked range: the whole recording, or one game
+let gRange = [0, 0];
+function gPlayerSet(src, lo, hi, startAt){
+  const v = $('#gameVid'); gRange = [lo, hi];
+  const go = () => { v.currentTime = Math.max(lo, Math.min(hi - 0.5, startAt)); v.play().catch(()=>{}); };
+  if(v.dataset.src !== src){ v.dataset.src = src; v.onloadedmetadata = () => { if(!gRange[1]) gRange[1] = v.duration; go(); }; v.src = src; }
+  else go();
+}
+function setupGPlayer(){
+  const v = $('#gameVid'), bar = $('#gBar');
+  const icon = () => $('#gPlay').innerHTML = v.paused ? ICON.play : ICON.pause;
+  v.onplay = v.onpause = icon; icon();
+  $('#gPlay').onclick = v.onclick = () => v.paused ? v.play().catch(()=>{}) : v.pause();
+  v.ontimeupdate = () => {
+    const [lo, hi] = gRange, L = Math.max(0.1, hi - lo);
+    if(hi && v.currentTime >= hi){ v.pause(); v.currentTime = hi; }
+    if(v.currentTime < lo - 0.5) v.currentTime = lo;
+    const f = Math.max(0, Math.min(1, (v.currentTime - lo) / L)) * 100;
+    $('#gFill').style.width = f + '%'; $('#gKnob').style.left = f + '%';
+    $('#gTime').textContent = `${hms(v.currentTime - lo)} / ${hms(L)}`;
+  };
+  const at = f => gRange[0] + f * (gRange[1] - gRange[0]);
+  const scrub = e => { const r = bar.getBoundingClientRect(); v.currentTime = at(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))); };
+  bar.addEventListener('pointerdown', e => { bar.setPointerCapture(e.pointerId); scrub(e); bar.onpointermove = scrub; });
+  bar.addEventListener('pointerup', () => bar.onpointermove = null);
+  hoverThumbs(bar, () => v.dataset.src, at, (f, t) => hms(t - gRange[0]) + (gRange[0] ? `  (${hms(t)} in the recording)` : ''));
+}
+
 let recItems = [], gameItems = [], gamePicked = new Set(), recSel = null;
 const hms = x => { x = Math.max(0, Math.round(x)); const h = Math.floor(x / 3600), m = Math.floor(x % 3600 / 60), s2 = x % 60; return (h ? h + ':' + String(m).padStart(2,'0') : m) + ':' + String(s2).padStart(2,'0'); };
 async function openGamePicker(){
@@ -995,12 +1056,14 @@ async function openGamePicker(){
       <div class="meta"><b title="${esc(r.name)}">${esc(r.name)}</b><span class="dim">${new Date(r.mtime * 1000).toLocaleString()}</span></div></div>`).join('')
     : '<div class="dim">No recordings longer than 5 minutes in your recordings folder. Set it in Settings.</div>';
   $('#recList').querySelectorAll('.pick').forEach(el => el.onclick = () => scanRecording(+el.dataset.i));
-  $('#gameList').innerHTML = '<div class="dim">Pick a recording on the left.</div>'; $('#gameVid').removeAttribute('src');
+  $('#gameList').innerHTML = '<div class="dim">Pick a recording on the left.</div>'; $('#gameVid').removeAttribute('src'); delete $('#gameVid').dataset.src; gRange = [0, 0];
   gameCount(); $('#gamePicker').showModal();
 }
 function gameCount(){ $('#gameAdd').textContent = `Add ${gamePicked.size} game${gamePicked.size === 1 ? '' : 's'}`; $('#gameAdd').disabled = !gamePicked.size; }
 async function scanRecording(i){
   recSel = recItems[i]; gamePicked = new Set(); gameCount();
+  gPlayerSet(`/media/inbox?path=${encodeURIComponent(recSel.path)}`, 0, recSel.duration, 0); $('#gameVid').pause();
+  $('#gHint').textContent = 'Whole recording. Click a game to scrub just that game.';
   document.querySelectorAll('#recList .pick').forEach((el, j) => el.classList.toggle('view', j === i));
   $('#gameList').innerHTML = '<div class="dim">Finding games… this reads only keyframes, so it takes seconds to about a minute for a long stream.</div>';
   try { gameItems = await post('/api/recordings/scan', {path: recSel.path}); }
@@ -1014,12 +1077,12 @@ async function scanRecording(i){
     const j = +el.dataset.j, g = gameItems[j];
     if(e.target.tagName === 'INPUT'){ e.target.checked ? gamePicked.add(j) : gamePicked.delete(j); el.classList.toggle('on', e.target.checked); gameCount(); return; }
     document.querySelectorAll('.gcard').forEach(x => x.classList.toggle('view', x === el));
-    const v = $('#gameVid'); v.onloadedmetadata = () => { v.currentTime = Math.min(g.e - 1, g.s + 30); v.play().catch(()=>{}); };
-    v.src = `/media/inbox?path=${encodeURIComponent(recSel.path)}`;
+    gPlayerSet(`/media/inbox?path=${encodeURIComponent(recSel.path)}`, g.s, g.e, g.s + 30);
+    $('#gHint').textContent = `Game ${g.n}: the bar covers just this game. Click the recording on the left to scrub the whole thing.`;
   });
 }
 function setupGamePicker(){
-  $('#gameBtn').onclick = openGamePicker;
+  $('#gameBtn').onclick = () => { if(!window._gp){ window._gp = 1; setupGPlayer(); } openGamePicker(); };
   const close = () => { $('#gameVid').pause(); $('#gameVid').removeAttribute('src'); $('#gamePicker').close(); };
   $('#gameClose').onclick = close;
   $('#gamePicker').addEventListener('cancel', () => $('#gameVid').pause());
@@ -1215,7 +1278,10 @@ function fillStyle(){
   const c = cfg;
   fillFontSelects(); if($('#lookSel')) fillLooks(); fillSaved();
   $('#sCapFont').value = c.caption_font; $('#sSize').value = c.caption_size; $('#sUpper').checked = !!c.caption_upper;
-  const sc = c.speaker_colors || ['FFFFFF','5CE1E6','FF8FB1','B9F27C']; [0,1,2,3].forEach(i => $('#sp'+i).value = hex(sc[i] || 'FFFFFF'));
+  const sc = c.speaker_colors || DEFAULT_SPK;
+  $('#spList').innerHTML = sc.map((x, i) => `<span class="dim">${i + 1}</span><input type="color" class="spc" value="${hex(x)}">`).join('');
+  $('#spList').querySelectorAll('.spc').forEach(el => el.addEventListener('change', () => { clearTimeout(window._st); window._st = setTimeout(saveStyle, 200); }));
+  $('#spDel').disabled = sc.length <= 1;
   $('#sHl').value = hex(c.caption_highlight); $('#sOut').value = hex(c.caption_outline); $('#sOutW').value = c.caption_outline_w;
   const cy = typeof c.caption_y === 'object' ? c.caption_y : {crop:c.caption_y, stack:c.caption_y};
   $('#sYcrop').value = cy.crop; $('#sYstack').value = cy.stack;
@@ -1229,7 +1295,7 @@ function fillStyle(){
 }
 function styleBody(){
   return { caption_font:$('#sCapFont').value.trim() || 'Arial Black', caption_size:+$('#sSize').value, caption_upper:$('#sUpper').checked,
-    speaker_colors:[0,1,2,3].map(i => unhex($('#sp'+i).value)), caption_highlight:unhex($('#sHl').value),
+    speaker_colors:[...document.querySelectorAll('#spList .spc')].map(el => unhex(el.value)), caption_highlight:unhex($('#sHl').value),
     caption_outline:unhex($('#sOut').value), caption_outline_w:+$('#sOutW').value,
     caption_y:{crop:+$('#sYcrop').value, stack:+$('#sYstack').value},
     title_font:$('#sTFont').value.trim() || 'Impact', title_size:+$('#sTSize').value, title_color:unhex($('#sTCol').value), title_outline:unhex($('#sTOut').value), title_italic:$('#sTItal').checked,
@@ -1326,7 +1392,12 @@ function setupSaved(){
   });
 }
 
+const DEFAULT_SPK = ['FFFFFF','5CE1E6','FF8FB1','B9F27C','FFB347','C59BFF'];
+const EXTRA_SPK = ['FF6B6B','7CFFCB','FFE66D','6EA8FF','FF9DE2','A0E426','F4A261','9AD1D4'];
 function setupStyle(){
+  $('#spAdd').onclick = () => { const n = document.querySelectorAll('#spList .spc').length;
+    cfg.speaker_colors = [...(cfg.speaker_colors || DEFAULT_SPK), EXTRA_SPK[n % EXTRA_SPK.length]]; fillStyle(); saveStyle(); };
+  $('#spDel').onclick = () => { const sc = [...(cfg.speaker_colors || DEFAULT_SPK)]; if(sc.length > 1){ sc.pop(); cfg.speaker_colors = sc; fillStyle(); saveStyle(); } };
   setupSaved(); setupLooks(); loadFonts();
   $('#bPos').addEventListener('change', () => { cfg.positions = clearDragged('brand', [$('#layout')?.value || 'crop']); window._sendPos = true; });
 
