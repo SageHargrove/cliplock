@@ -56,14 +56,25 @@ def wd(name):
     return p
 
 
+def list_meta(p):
+    """Favorite / display name live apart from clip.json so they never mark a short as edited."""
+    f = Path(p) / "list.json"
+    try:
+        return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+    except ValueError:
+        return {}
+
+
 def clip_info(c, name):
     p = Path(c["work_dir"]) / name
     meta = shorts.load_meta(p)
+    lm = list_meta(p)
     out = shorts.output_path(c, name)
     rendered = out.exists() and meta.get("rendered") == shorts.stamp(p, c)
     return {"name": name, "source": meta["source"], "title": meta.get("title", ""), "layout": meta.get("layout"),
             "normalize": bool(meta.get("normalize")), "has_output": out.exists(),
-            "up_to_date": rendered, "output": str(out), "mtime": (p / "clip.json").stat().st_mtime}
+            "up_to_date": rendered, "output": str(out), "mtime": (p / "clip.json").stat().st_mtime,
+            "fav": bool(lm.get("fav")), "label": lm.get("label") or ""}
 
 
 def busy_names():
@@ -287,8 +298,42 @@ def remove_clip(name):
     p = wd(name)
     if name in busy_names():
         return jsonify({"error": "busy"}), 409
+    c = cfg()
+    src = Path(shorts.load_meta(p).get("source", ""))
     shutil.rmtree(p)   # only the clip's work folder; the source video and any rendered short are kept
+    if c.get("inbox") and in_inbox(c, src):   # don't offer it again in Pick clips
+        shorts.save_cfg({"inbox_hidden": sorted(set(c.get("inbox_hidden") or []) | {src.name})})
     return jsonify({"ok": True})
+
+
+@app.post("/api/clips/bulk")
+def bulk():
+    """Act on several clips at once: fav, unfav, render, remove, rename (one clip, with label)."""
+    c = cfg()
+    b = request.get_json(force=True)
+    act, names = b.get("action"), [n for n in b.get("names") or [] if (Path(c["work_dir"]) / n / "clip.json").exists()]
+    busy, done, skipped = busy_names(), [], []
+    for n in names:
+        p = Path(c["work_dir"]) / n
+        if act in ("fav", "unfav", "rename"):
+            lm = list_meta(p)
+            if act == "rename":
+                lm["label"] = (b.get("label") or "").strip()[:80]
+            else:
+                lm["fav"] = act == "fav"
+            (p / "list.json").write_text(json.dumps(lm), encoding="utf-8")
+        elif act == "render":
+            add_job("render", n, lambda j, n=n: shorts.render(cfg(), n, log=lambda m: j.update(msg=m)))
+        elif act == "remove":
+            if n in busy:
+                skipped.append(n)
+                continue
+            src = Path(shorts.load_meta(p).get("source", ""))
+            shutil.rmtree(p)   # only cliplock's work folder; the source video and any rendered short stay on disk
+            if c.get("inbox") and in_inbox(c, src):   # and keep it from coming back in Pick clips
+                shorts.save_cfg({"inbox_hidden": sorted(set(cfg().get("inbox_hidden") or []) | {src.name})})
+        done.append(n)
+    return jsonify({"done": done, "skipped": skipped})
 
 
 @app.get("/media/source/<name>")
