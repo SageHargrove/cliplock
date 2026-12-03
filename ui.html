@@ -47,7 +47,9 @@
   #items > video, #hp > video { object-fit:fill; inset:auto; }
   #hp { z-index:2; }
   #items2 { position:absolute; left:0; right:0; top:0; overflow:hidden; display:none; z-index:1; }
-  #items.shop #items2 { display:block; }
+  #items.shop #items2, #items.shop #items3 { display:block; }
+  #items3 { position:absolute; left:0; top:0; overflow:hidden; display:none; z-index:2; }
+  #items3 > video { position:absolute; object-fit:fill; }
   #items2 > video { position:absolute; object-fit:fill; }
   #bgv { inset:0; width:100%; height:100%; object-fit:cover; filter:blur(14px) brightness(.7); transform:scale(1.08); }
   .brand { position:absolute; z-index:3; pointer-events:none; display:none; align-items:center; white-space:nowrap; }
@@ -64,6 +66,8 @@
   .phone.moving .ov, .phone.moving .brand, .phone.moving #hp { pointer-events:auto; cursor:move; outline:2px dashed rgba(240,200,90,.9); outline-offset:2px; }
   .phone.moving .pctl { display:none; }
   .ph-ghost { opacity:.45; }
+  .lookbar { padding-bottom:10px; margin-bottom:10px; border-bottom:1px solid var(--line); }
+  .fontsel { width:200px; }
   .tpre { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px; }
   .tpre button { font:italic 900 15px Impact, sans-serif; padding:4px 10px; background:#111; letter-spacing:.5px; }
   .transport { display:flex; gap:6px; align-items:center; }
@@ -171,11 +175,7 @@
   <main id="main"><div class="empty">Add a clip to get started: scan your clip folder, paste a path, or drop a video on the box up top.</div></main>
 </div>
 
-<datalist id="fonts">
-  <option>Arial Black</option><option>Impact</option><option>Bahnschrift</option><option>Segoe UI Black</option>
-  <option>Franklin Gothic Medium</option><option>Trebuchet MS</option><option>Verdana</option><option>Tahoma</option>
-  <option>Comic Sans MS</option><option>Georgia</option><option>Calibri</option><option>Cascadia Code</option>
-</datalist>
+
 
 <dialog id="settings">
   <h2 style="margin:0 0 6px">Settings</h2>
@@ -287,7 +287,7 @@ function renderMain(){
       <div class="phone" id="phone">
         <video id="bgv" muted playsinline preload="auto"></video>
         <div class="panel" id="game"><video id="vid" playsinline preload="auto"></video></div>
-        <div class="panel" id="items"><video id="itv" muted playsinline preload="auto"></video><div id="items2"><video id="itv2" muted playsinline preload="auto"></video></div></div>
+        <div class="panel" id="items"><video id="itv" muted playsinline preload="auto"></video><div id="items2"><video id="itv2" muted playsinline preload="auto"></video></div><div id="items3"><video id="itv3" muted playsinline preload="auto"></video></div></div>
         <div class="panel" id="hp"><video id="hpv" muted playsinline preload="auto"></video></div>
         <div class="ov ttl" id="ttl"></div>
         <div id="brand" class="brand"><img id="brandImg" alt=""><span id="brandTxt"></span></div>
@@ -319,9 +319,13 @@ function renderMain(){
         </div>
       </div>
       <div class="card"><h3>Style <span class="dim">applies to every short, saves as you change it</span></h3>
+        <div class="row lookbar"><label>Look</label><select id="lookSel" style="min-width:170px"></select>
+          <button id="lookSave" title="Save the current style and dragged spots into this look">Save</button>
+          <button id="lookSaveAs" title="Save the current style and dragged spots as a new look">Save as new…</button>
+          <button id="lookDel" title="Delete this look">Delete</button><span class="dim" id="lookState"></span></div>
         <div class="stabs"><button data-p="cap" class="on">Captions</button><button data-p="ttl">Title</button><button data-p="brand">Badge</button><button data-p="lay">Layout</button></div>
         <div class="spane on" data-p="cap">
-          <div class="row"><label>Font</label><input id="sCapFont" list="fonts" style="width:180px"><span class="dim">size</span><input type="number" id="sSize" min="30" max="180">
+          <div class="row"><label>Font</label><select id="sCapFont" class="fontsel"></select><span class="dim">size</span><input type="number" id="sSize" min="30" max="180">
             <label style="width:auto"><input type="checkbox" id="sUpper"> ALL CAPS</label></div>
           <div class="row"><label>Speakers</label><span class="dim">1</span><input type="color" id="sp0"><span class="dim">2</span><input type="color" id="sp1">
             <span class="dim">3</span><input type="color" id="sp2"><span class="dim">4</span><input type="color" id="sp3">
@@ -332,9 +336,11 @@ function renderMain(){
         </div>
         <div class="spane" data-p="ttl">
           <div class="tpre" id="tPresets"></div>
-          <div class="row"><label>Font</label><input id="sTFont" list="fonts" style="width:180px"><span class="dim">size</span><input type="number" id="sTSize" min="40" max="240">
+          <div class="row"><label>Font</label><select id="sTFont" class="fontsel"></select><span class="dim">size</span><input type="number" id="sTSize" min="40" max="240">
             <label style="width:auto"><input type="checkbox" id="sTItal"> Italic</label></div>
           <div class="row"><label>Colors</label><span class="dim">fill</span><input type="color" id="sTCol"><span class="dim">outline</span><input type="color" id="sTOut"></div>
+          <div class="row"><label>Show</label><select id="sTFade"><option value="0">Whole short</option><option value="1.5">1.5s then fade</option><option value="2.5">2.5s then fade</option><option value="4">4s then fade</option></select>
+            <span class="dim">fading lets people focus on the gameplay</span></div>
           <div class="dim">The title text itself is per clip, in the Clip card above.</div>
         </div>
         <div class="spane" data-p="brand">
@@ -348,10 +354,7 @@ function renderMain(){
         <div class="spane" data-p="lay">
           <div class="row"><label>Stack</label><span class="dim">background</span><select id="sBg"><option value="black">Black bars</option><option value="blur">Blurred gameplay</option></select>
             <span class="dim">items</span><select id="sFit"><option value="stretch">Stretch to fill</option><option value="fit">Keep icon shape</option></select></div>
-          <div class="row"><label>HP bar</label><label style="width:auto"><input type="checkbox" id="hpCrop"> Full screen</label><label style="width:auto"><input type="checkbox" id="hpStack"> Stack</label>
-            <span class="dim">side</span><select id="hpSide"><option value="right">Right</option><option value="left">Left</option></select></div>
-          <div class="row"><label>Shop</label><label style="width:auto"><input type="checkbox" id="shopOn"> Fix items and hide HP while the shop is open</label></div>
-          <div class="dim">Shop moments show as orange marks on the timeline. Item and HP box positions are under Settings &gt; Screen regions.</div>
+          <div class="dim">The HP bar shows on full screen shorts (stack already has the game's own). Drag it with Move things. Shop moments show as orange marks on the timeline. Item and HP box positions are under Settings &gt; Screen regions.</div>
         </div>
       </div>
       <div class="card"><h3>Captions <span class="dim">checkbox = show on video · click text to jump there · colored number = who's talking, click / right-click to switch</span></h3>
@@ -415,7 +418,7 @@ function renderMain(){
   setTool(tool);
   setupTimeline();
   setupStyle();
-  $('#vid').src = `/media/source/${enc()}`; ['#bgv','#itv','#itv2','#hpv'].forEach(x => $(x).src = $('#vid').src);
+  $('#vid').src = `/media/source/${enc()}`; ['#bgv','#itv','#itv2','#itv3','#hpv'].forEach(x => $(x).src = $('#vid').src);
   setTab(); renderCaps(); resetHistory(); renderTimeline(); updateStatus();
   if(cur.shop == null) pollShop(cur.name);
 }
@@ -469,7 +472,7 @@ function updatePlayer(t){
   $('#pctl').style.display = tab === 'source' ? '' : 'none';
 }
 
-function slaves(){ return ['#bgv','#itv','#itv2','#hpv'].map(s => $(s)).filter(x => x && x.style.display !== 'none' && x.parentElement.style.display !== 'none' && !(x.id === 'itv2' && !$('#items').classList.contains('shop'))); }
+function slaves(){ return ['#bgv','#itv','#itv2','#itv3','#hpv'].map(s => $(s)).filter(x => x && x.style.display !== 'none' && x.parentElement.style.display !== 'none' && !((x.id === 'itv2' || x.id === 'itv3') && !$('#items').classList.contains('shop'))); }
 function togglePlay(){ const v = $('#vid'); if(tab!=='source') return; ensureAudio(); v.paused ? v.play() : v.pause(); }
 function seek(t){ const v = $('#vid'); v.currentTime = Math.max(0, Math.min(cur.duration || 1e9, t)); }
 
@@ -512,6 +515,11 @@ function applyLayout(){
       const i2 = $('#items2'), v2 = $('#itv2');
       i2.style.height = (h1 > 0 && h1 < sh ? h1*zy : 0) + 'px';
       Object.assign(v2.style, {width:(cur.width*zx)+'px', height:(cur.height*zy)+'px', left:(-sx*zx)+'px', top:(-(sy + dt)*zy)+'px'});
+      // level circle column has its own shift
+      const W0 = cur.width, xc = Math.floor(W0 * (cfg.shop_circle_x ?? 0.0458) / 2) * 2, dc = Math.round(H0 * (cfg.shop_circle_dy ?? -0.0463));
+      const ct = Math.max(sy, Math.floor(H0 * (cfg.shop_circle_top ?? 0.8148))), i3 = $('#items3'), v3 = $('#itv3');
+      Object.assign(i3.style, {top:((ct - sy)*zy)+'px', width:Math.max(0, (xc - sx)*zx)+'px', height:Math.max(0, (sy + h1 - ct)*zy)+'px'});
+      Object.assign(v3.style, {width:(cur.width*zx)+'px', height:(cur.height*zy)+'px', left:(-sx*zx)+'px', top:(-(ct + dc)*zy)+'px'});
     } else items.style.display = 'none';
   }
   const hp = cur.hp && cur.hp[layout], hpd = $('#hp');
@@ -532,13 +540,13 @@ function updateOverlay(){
   const yc = typeof cfg.caption_y==='object' ? (cfg.caption_y[layout] ?? 0.68) : cfg.caption_y;
   const cap = $('#cap'), ttl = $('#ttl');
   cap.style.display = ttl.style.display = src ? '' : 'none';
-  Object.assign(cap.style, {top:(yc*100)+'%', fontSize:(H*cfg.caption_size/1920)+'px', fontFamily:`"${cfg.caption_font}", "Arial Black", sans-serif`,
+  Object.assign(cap.style, {top:(yc*100)+'%', fontSize:(H*cfg.caption_size/1920/fk(cfg.caption_font))+'px', lineHeight:String(fk(cfg.caption_font)), fontFamily:`"${cfg.caption_font}", "Arial Black", sans-serif`,
     webkitTextStroke:`${(2*cfg.caption_outline_w/cfg.caption_size).toFixed(3)}em #${cfg.caption_outline}`});
   const pl = (cfg.positions || {})[layout] || {}, tp = pl.title || titleDefault(layout);
   ttl.classList.toggle('straight', cfg.title_italic === false);
   cap.style.left = ((pl.caption_x ?? 540) / 1080 * 100) + '%';
   ttl.style.left = (tp[0] / 1080 * 100) + '%';
-  Object.assign(ttl.style, {top:(tp[1]/1920*100)+'%', fontSize:(H*cfg.title_size/1920)+'px', color:'#'+cfg.title_color,
+  Object.assign(ttl.style, {top:(tp[1]/1920*100)+'%', fontSize:(H*cfg.title_size/1920/fk(cfg.title_font))+'px', lineHeight:String(fk(cfg.title_font)), color:'#'+cfg.title_color,
     fontFamily:`"${cfg.title_font}", Impact, sans-serif`, webkitTextStroke:`0.08em #${cfg.title_outline}`});
   ttl.textContent = $('#title').value || (moving ? 'TITLE GOES HERE' : '');
   ttl.classList.toggle('ph-ghost', moving && !$('#title').value);
@@ -548,7 +556,7 @@ function updateOverlay(){
     const k = H / 1920, img = $('#brandImg'), sp = $('#brandTxt');
     bd.style.display = 'flex'; bd.style.gap = (b.logo && b.text ? 14 * k : 0) + 'px';
     if(b.logo){ img.style.display = ''; img.src = '/media/brand-logo?v=' + (window._logoV || 0); img.style.height = (b.logo.h * k) + 'px'; } else img.style.display = 'none';
-    sp.textContent = b.text; sp.style.fontSize = (b.font_size * k) + 'px'; sp.style.fontFamily = `"${cfg.caption_font}", "Arial Black", sans-serif`;
+    sp.textContent = b.text; sp.style.fontSize = (b.font_size * k / fk(cfg.caption_font)) + 'px'; sp.style.fontFamily = `"${cfg.caption_font}", "Arial Black", sans-serif`;
     const total = (b.logo ? b.logo.w * k : 0) + (b.logo && b.text ? 14 * k : 0) + bd.querySelector('span').offsetWidth;
     const w = bd.offsetWidth || total;
     bd.style.left = (b.x0 != null ? (b.x0 + b.w / 2) * k - w / 2 : (ph.clientWidth - w) / 2) + 'px';
@@ -619,7 +627,7 @@ function renderTimeline(){
       <span class="lab">${g.keep ? '' : 'removed · '}${(g.e-g.s).toFixed(1)}s${g.keep && Math.abs((g.vol??1)-1) > 0.01 ? ` · vol ${Math.round(g.vol*100)}%` : ''}</span>
       ${g.keep ? `<div class="volbar" style="height:${Math.min(100, (g.vol??1)/3*100)}%"></div>` : ''}</div>`).join('');
   html += segs.slice(0, -1).map((g, i) => `<div class="handle" data-i="${i}" title="drag to move this cut" style="left:${pct(g.e)}"></div>`).join('');
-  if(cur.shop && cur.shop.length && cfg.shop_detect !== false)
+  if(cur.shop && cur.shop.length)
     html += `<div class="shopmarks">${cur.shop.map(([a, b]) => `<i style="left:${pct(a)};width:${pct(b-a)}" title="shop open: HP bar hidden, items read from higher up"></i>`).join('')}</div>`;
   html += `<div class="capmarks">${caps.filter(c => c.on !== false).map(c => `<i style="left:${pct(c.s)};width:${pct(Math.max(0.05, c.e-c.s))}"></i>`).join('')}</div>`;
   html += `<div class="ghost" id="ghost"></div><div class="ph" id="ph" style="left:${pct($('#vid')?.currentTime || 0)}"></div>`;
@@ -807,12 +815,12 @@ function setupMove(){
 
 // the shop moves the items panel up and covers the HP bar; mirror what the renderer does
 function applyShop(t){
-  const on = !!(cfg.shop_detect !== false && cur.shop && cur.shop.some(([a, b]) => t >= a && t < b));
+  const on = !!(cur.shop && cur.shop.some(([a, b]) => t >= a && t < b));
   if(on === window._inShop) return;
   window._inShop = on;
   const iv = $('#itv'), hpd = $('#hp');
   if(iv && iv.dataset.top){ iv.style.top = (on ? iv.dataset.shopTop : iv.dataset.top) + 'px'; $('#items').classList.toggle('shop', on);
-    const v2 = $('#itv2'); if(on && v2){ v2.currentTime = $('#vid').currentTime; if(!$('#vid').paused) v2.play().catch(()=>{}); } else if(v2) v2.pause(); }
+    ['#itv2','#itv3'].map(q => $(q)).filter(Boolean).forEach(v2 => { if(on){ v2.currentTime = $('#vid').currentTime; if(!$('#vid').paused) v2.play().catch(()=>{}); } else v2.pause(); }); }
   if(hpd && hpd.dataset.on) hpd.style.display = on ? 'none' : '';
 }
 
@@ -831,6 +839,8 @@ function tick(){
     slaves().forEach(x => { if(Math.abs(x.currentTime - t) > 0.15) x.currentTime = t; });
     const ph = $('#ph'); if(ph){ ph.style.left = (t / cur.duration * 100) + '%'; if(!v.paused) followPlayhead(false); }
     updatePlayer(t); applyShop(t);
+    const fade = +(cfg.title_fade || 0), st = toShort(t);
+    $('#ttl').style.opacity = !fade || moving ? 1 : Math.max(0, Math.min(1, 1 - (st - fade) / 0.4));
     const cap = $('#cap'), i = caps.findIndex(c => c.on !== false && t >= c.s && t < c.e);
     document.querySelectorAll('.crow').forEach(r => r.classList.toggle('on', +r.dataset.i === i));
     if(i < 0){ cap.innerHTML = moving ? 'CAPTIONS GO HERE' : ''; if(moving) cap.style.color = '#fff'; }
@@ -874,21 +884,85 @@ window.addEventListener('beforeunload', e => { if(dirty && !window.pywebview){ e
 
 // ---------- style (global, edited next to the clip, saved as you go) ----------
 const hex = v => '#' + v; const unhex = v => v.slice(1).toUpperCase();
+// ---------- fonts ----------
+let FONTS = ['Arial Black', 'Impact'], FONT_K = {};
+// libass sizes text by the font's full line height, browsers by its em box; divide so the preview matches the render
+const fk = name => FONT_K[name] || 1.25;
+function fillFontSelects(){
+  ['#sCapFont', '#sTFont'].forEach(id => {
+    const el = $(id), want = id === '#sTFont' ? cfg.title_font : cfg.caption_font;
+    const list = FONTS.includes(want) ? FONTS : [want, ...FONTS];
+    el.innerHTML = list.map(f => `<option style="font-family:'${f}'" value="${f.replace(/"/g,'&quot;')}">${f}</option>`).join('');
+    el.value = want; el.style.fontFamily = `'${want}'`;
+  });
+}
+async function loadFonts(){ try { const f = await api('/api/fonts'); if(Object.keys(f).length){ FONT_K = f; FONTS = Object.keys(f); fillFontSelects(); updateOverlay(); } } catch(e){} }
+
+// ---------- looks: named snapshots of the whole style + dragged spots ----------
+const LOOK_KEYS = ['caption_font','caption_size','caption_upper','speaker_colors','caption_highlight','caption_outline','caption_outline_w','caption_y',
+  'title_font','title_size','title_color','title_outline','title_italic','title_fade','brand_enabled','brand_text','brand_size','brand_pos','stack_bg','items_fit','positions'];
+const lookSnap = c => JSON.parse(JSON.stringify(Object.fromEntries(LOOK_KEYS.filter(k => k in c).map(k => [k, c[k]]))));
+const stable = v => Array.isArray(v) ? '[' + v.map(stable).join(',') + ']' : v && typeof v === 'object' ? '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + stable(v[k])).join(',') + '}' : JSON.stringify(v);
+const lookSame = (a, b) => stable(a) === stable(b);
+let lookDefaults = null;
+function fillLooks(){
+  const looks = cfg.looks || {}, names = Object.keys(looks).sort((a, b) => a.localeCompare(b));
+  const curName = cfg.look && looks[cfg.look] ? cfg.look : '__default';
+  $('#lookSel').innerHTML = `<option value="__default">Default (built in)</option>` + names.map(n => `<option>${n.replace(/</g,'&lt;')}</option>`).join('');
+  $('#lookSel').value = curName;
+  const base = curName === '__default' ? lookDefaults : looks[curName];
+  const edited = base && !lookSame(lookSnap(cfg), lookSnap({...base}));
+  $('#lookState').textContent = edited ? 'changed since saved' : '';
+  $('#lookSave').disabled = curName === '__default'; $('#lookDel').disabled = curName === '__default';
+}
+async function applyLook(name){
+  const vals = name === '__default' ? (lookDefaults || await api('/api/defaults')) : (cfg.looks || {})[name];
+  if(!vals) return;
+  cfg = await post('/api/config', {...JSON.parse(JSON.stringify(vals)), look: name === '__default' ? '' : name});
+  await refreshGeometry(); fillStyle(); refresh();
+}
+function setupLooks(){
+  api('/api/defaults').then(d => { lookDefaults = d; fillLooks(); }).catch(() => {});
+  $('#lookSel').onchange = e => applyLook(e.target.value);
+  $('#lookSave').onclick = async () => {
+    const name = cfg.look; if(!name) return;
+    cfg = await post('/api/config', {looks:{...(cfg.looks || {}), [name]: lookSnap(cfg)}}); toast(`Saved "${name}"`); fillLooks();
+  };
+  $('#lookSaveAs').onclick = () => {
+    if($('#lookName')) return $('#lookName').focus();
+    $('#lookState').innerHTML = `<input id="lookName" placeholder="name this look" style="width:150px"> <button id="lookOk" class="primary">Save</button>`;
+    const go = async () => {
+      const name = $('#lookName').value.trim(); if(!name) return;
+      cfg = await post('/api/config', {looks:{...(cfg.looks || {}), [name]: lookSnap(cfg)}, look:name}); toast(`Saved "${name}"`); fillLooks();
+    };
+    $('#lookOk').onclick = go; $('#lookName').onkeydown = e => { e.stopPropagation(); if(e.key === 'Enter') go(); if(e.key === 'Escape') fillLooks(); };
+    $('#lookName').focus();
+  };
+  $('#lookDel').onclick = async () => {
+    const name = cfg.look; if(!name) return;
+    const b = $('#lookDel');
+    if(!b.dataset.arm){ b.dataset.arm = 1; b.textContent = 'Click again to delete'; setTimeout(() => { delete b.dataset.arm; b.textContent = 'Delete'; }, 3000); return; }
+    delete b.dataset.arm; b.textContent = 'Delete';
+    const looks = {...(cfg.looks || {})}; delete looks[name];
+    cfg = await post('/api/config', {looks, look:''}); toast(`Deleted "${name}"`); fillLooks();
+  };
+}
+
 function fillStyle(){
   const c = cfg;
+  fillFontSelects(); if($('#lookSel')) fillLooks();
   $('#sCapFont').value = c.caption_font; $('#sSize').value = c.caption_size; $('#sUpper').checked = !!c.caption_upper;
   const sc = c.speaker_colors || ['FFFFFF','5CE1E6','FF8FB1','B9F27C']; [0,1,2,3].forEach(i => $('#sp'+i).value = hex(sc[i] || 'FFFFFF'));
   $('#sHl').value = hex(c.caption_highlight); $('#sOut').value = hex(c.caption_outline); $('#sOutW').value = c.caption_outline_w;
   const cy = typeof c.caption_y === 'object' ? c.caption_y : {crop:c.caption_y, stack:c.caption_y};
   $('#sYcrop').value = cy.crop; $('#sYstack').value = cy.stack;
-  $('#sTItal').checked = c.title_italic !== false;
+  $('#sTItal').checked = c.title_italic !== false; $('#sTFade').value = String(c.title_fade || 0);
   $('#sTFont').value = c.title_font; $('#sTSize').value = c.title_size; $('#sTCol').value = hex(c.title_color); $('#sTOut').value = hex(c.title_outline);
   $('#bOn').checked = !!c.brand_enabled; $('#bTxt').value = c.brand_text || ''; $('#bSize').value = c.brand_size || 64; fillBrandPos();
   const hasLogo = cur && cur.brand && (cur.brand.crop?.logo || cur.brand.stack?.logo);
   $('#bHint').style.display = hasLogo ? 'none' : ''; $('#bLogoState').textContent = hasLogo ? 'current: ' + c.brand_logo : '';
   $('#sBg').value = c.stack_bg || 'black'; $('#sFit').value = c.items_fit || 'stretch';
-  $('#shopOn').checked = c.shop_detect !== false;
-  const hl = c.hp_layouts || []; $('#hpCrop').checked = hl.includes('crop'); $('#hpStack').checked = hl.includes('stack'); $('#hpSide').value = c.hp_side || 'right';
+
 }
 function styleBody(){
   return { caption_font:$('#sCapFont').value.trim() || 'Arial Black', caption_size:+$('#sSize').value, caption_upper:$('#sUpper').checked,
@@ -897,8 +971,7 @@ function styleBody(){
     caption_y:{crop:+$('#sYcrop').value, stack:+$('#sYstack').value},
     title_font:$('#sTFont').value.trim() || 'Impact', title_size:+$('#sTSize').value, title_color:unhex($('#sTCol').value), title_outline:unhex($('#sTOut').value), title_italic:$('#sTItal').checked,
     brand_enabled:$('#bOn').checked, brand_text:$('#bTxt').value.trim(), brand_size:+$('#bSize').value, brand_pos:brandPosBody(),
-    stack_bg:$('#sBg').value, shop_detect:$('#shopOn').checked, items_fit:$('#sFit').value, hp_side:$('#hpSide').value,
-    hp_layouts:[...($('#hpCrop').checked ? ['crop'] : []), ...($('#hpStack').checked ? ['stack'] : [])] };
+    stack_bg:$('#sBg').value, items_fit:$('#sFit').value, title_fade:+$('#sTFade').value };
 }
 async function saveStyle(){
   const body = styleBody(); if(window._sendPos){ body.positions = cfg.positions; window._sendPos = false; }
@@ -930,11 +1003,13 @@ function clearDragged(key, layouts){
   layouts.forEach(l => { if(pos[l]) delete pos[l][key]; }); return pos;
 }
 function setupStyle(){
+  setupLooks(); loadFonts();
   $('#bPos').addEventListener('change', () => { cfg.positions = clearDragged('brand', [$('#layout')?.value || 'crop']); window._sendPos = true; });
-  $('#hpSide').addEventListener('change', () => { cfg.positions = clearDragged('hp', ['crop', 'stack']); window._sendPos = true; });
+
   $('#tPresets').innerHTML = TITLE_PRESETS.map((p, i) => `<button data-i="${i}" style="color:#${p.c};font-family:'${p.f}',Impact;font-style:${p.i ? 'italic' : 'normal'};-webkit-text-stroke:.6px #${p.o}">${p.n}</button>`).join('');
   $('#tPresets').querySelectorAll('button').forEach(b => b.onclick = () => {
     const p = TITLE_PRESETS[+b.dataset.i];
+    if(![...$('#sTFont').options].some(o => o.value === p.f)) $('#sTFont').insertAdjacentHTML('afterbegin', `<option value="${p.f}">${p.f}</option>`);
     $('#sTFont').value = p.f; $('#sTCol').value = '#' + p.c; $('#sTOut').value = '#' + p.o; $('#sTItal').checked = p.i;
     saveStyle();
   });
@@ -943,6 +1018,7 @@ function setupStyle(){
     document.querySelectorAll('.spane').forEach(x => x.classList.toggle('on', x.dataset.p === b.dataset.p));
   });
   fillStyle();
+  document.querySelectorAll('.fontsel').forEach(el => el.addEventListener('change', () => el.style.fontFamily = `'${el.value}'`));
   document.querySelectorAll('.spane input:not([type=file]), .spane select').forEach(el => {
     el.addEventListener(el.type === 'color' || el.tagName === 'SELECT' || el.type === 'checkbox' ? 'change' : 'input',
       () => { clearTimeout(window._st); window._st = setTimeout(saveStyle, 350); });

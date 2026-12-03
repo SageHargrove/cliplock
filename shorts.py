@@ -44,6 +44,7 @@ DEFAULTS = {
     "title_y": 70,                  # stack: top of the title in the black bar
     "title_y_crop": 470,            # full screen: below the hero bar and rift/souls HUD
     "title_italic": True,
+    "title_fade": 0,                # seconds the title stays before fading out; 0 = whole short
     "positions": {"crop": {}, "stack": {}},   # dragged spots per layout: title [x,y top], brand [cx,cy], caption_x, hp [x,y]
     # stack layout
     "stack_bg": "black",              # black | blur
@@ -70,6 +71,10 @@ DEFAULTS = {
     "shop_split": 0.8667,           # screen height in the gap between the souls row and the item rows (both views)
     "shop_top_dy": -0.0296,
     "shop_items_dy": -0.0370,
+    # the level circle left of the souls moves 50px; its column gets its own shift (starting just above the circle)
+    "shop_circle_x": 0.0458,        # right edge of the circle column (screen width fraction)
+    "shop_circle_dy": -0.0463,
+    "shop_circle_top": 0.8148,      # first row of the circle in normal view; rows above it repeat that row's edge
 }
 
 VIDEO_EXT = {".mp4", ".mkv", ".mov", ".webm"}
@@ -170,6 +175,85 @@ def remap_captions(caps, ks):
         if a is not None and b is not None and b > a:
             out.append({**c, "s": a, "e": b})
     return out
+
+
+# ---------- fonts and looks ----------
+LOOK_KEYS = ["caption_font", "caption_size", "caption_upper", "speaker_colors", "caption_highlight", "caption_outline",
+             "caption_outline_w", "caption_y", "title_font", "title_size", "title_color", "title_outline", "title_italic",
+             "title_fade", "brand_enabled", "brand_text", "brand_size", "brand_pos", "stack_bg", "items_fit", "positions"]
+
+
+def _font_info(path):
+    """(family, line height in em) from a .ttf/.otf/.ttc (first face). libass sizes text so that
+    usWinAscent + usWinDescent equals the font size, so the app's preview divides by that ratio to match renders."""
+    import struct
+    try:
+        with open(path, "rb") as f:
+            def rd(o, n):
+                f.seek(o)
+                return f.read(n)
+            off = 0
+            if rd(0, 4) == b"ttcf":
+                off = struct.unpack(">I", rd(12, 4))[0]
+            n = struct.unpack(">H", rd(off + 4, 2))[0]
+            dirb = rd(off + 12, 16 * n)
+            tables = {}
+            for i in range(n):
+                tag, _, toff, tlen = struct.unpack(">4sIII", dirb[16 * i:16 * i + 16])
+                tables[tag] = (toff, tlen)
+            fam = None
+            if b"name" in tables:
+                toff, tlen = tables[b"name"]
+                data = rd(toff, min(tlen, 1 << 18))
+                fmt, count, soff = struct.unpack(">HHH", data[:6])
+                best = {}
+                for j in range(count):
+                    pid, eid, lid, nid, ln, so = struct.unpack(">6H", data[6 + 12 * j:18 + 12 * j])
+                    if nid not in (1, 16):
+                        continue
+                    raw = data[soff + so:soff + so + ln]
+                    if pid == 3 and lid in (0x409, 0):
+                        best.setdefault(nid, raw.decode("utf-16-be", "ignore"))
+                    elif pid == 1 and nid not in best:
+                        best[nid] = raw.decode("latin-1", "ignore")
+                fam = best.get(16) or best.get(1)
+            k = None
+            if b"head" in tables and b"OS/2" in tables:
+                upem = struct.unpack(">H", rd(tables[b"head"][0] + 18, 2))[0]
+                wa, wd = struct.unpack(">HH", rd(tables[b"OS/2"][0] + 74, 4))
+                if upem and wa + wd:
+                    k = round((wa + wd) / upem, 3)
+            return fam, k
+    except Exception:
+        return None, None
+
+
+def _font_family(path):
+    return _font_info(path)[0]
+
+
+_fonts = None
+
+
+def installed_fonts():
+    """{family: line-height ratio} for fonts installed on this machine."""
+    global _fonts
+    if _fonts is None:
+        dirs = [Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts",
+                Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft/Windows/Fonts",
+                Path("/usr/share/fonts"), Path.home() / ".fonts"]
+        found = {}
+        for d in dirs:
+            if str(d) and d.is_dir():
+                for f in d.rglob("*"):
+                    if f.suffix.lower() in (".ttf", ".otf", ".ttc"):
+                        n, k = _font_info(f)
+                        if n and not n.startswith((".", "@")):
+                            n = n.strip()
+                            if n not in found or (found[n] is None and k):
+                                found[n] = k
+        _fonts = dict(sorted(found.items(), key=lambda x: x[0].lower()))
+    return _fonts
 
 
 # ---------- shop screens ----------
@@ -395,8 +479,10 @@ def build_ass(cfg, caps, title, duration, layout):
         lines.append(f"Dialogue: 2,{ass_time(0)},{ass_time(duration)},Brand,,0,0,0,,{{{pos}\\fs{bg['font_size']}}}"
                      + ass_escape(bg["text"]))
     if title.strip():
-        lines.append(f"Dialogue: 1,{ass_time(0)},{ass_time(duration)},Title,,0,0,0,,"
-                     f"{{\\pos({int(tx)},{int(ty)})}}{ass_escape(title.strip().upper())}")
+        fade = float(cfg.get("title_fade") or 0)
+        end, fx = (min(duration, fade + 0.4), "\\fad(0,400)") if 0 < fade < duration else (duration, "")
+        lines.append(f"Dialogue: 1,{ass_time(0)},{ass_time(end)},Title,,0,0,0,,"
+                     f"{{\\pos({int(tx)},{int(ty)}){fx}}}{ass_escape(title.strip().upper())}")
     for c in caps:
         words = c["t"].upper().split() if cfg["caption_upper"] else c["t"].split()
         if not words:
@@ -456,7 +542,8 @@ def brand_logo_path(cfg):
 def title_lines(cfg, title):
     if not title.strip():
         return 0
-    per_line = max(1, int(1000 / (cfg["title_size"] * 0.56)))   # rough chars per line for a bold condensed font
+    k = installed_fonts().get(cfg.get("title_font")) or 1.25
+    per_line = max(1, int(980 / (cfg["title_size"] / k * 0.62)))   # rough chars per line for a bold condensed font
     return -(-len(title.strip()) // per_line)
 
 
@@ -486,7 +573,8 @@ def brand_geometry(cfg, layout, title=""):
         else:
             y = top_y
     fs = int(size * 0.8)
-    tw = int(len(text) * fs * 0.68) if text else 0
+    em = fs / (installed_fonts().get(cfg.get("caption_font")) or 1.25)   # libass font size -> real em size
+    tw = int(len(text) * em * 0.72) if text else 0
     lw = lh = 0
     if logo:
         dims = image_size(cfg, logo)
@@ -506,7 +594,7 @@ def brand_geometry(cfg, layout, title=""):
 def hp_geometry(cfg, layout, w, h):
     """Where the HP bar goes in the 1080x1920 frame, or None if it's off for this layout."""
     rect = cfg.get("hp_rect")
-    if not rect or layout not in (cfg.get("hp_layouts") or []):
+    if not rect or layout != "crop":     # stack already shows the game's own HP bar at the gameplay's left edge
         return None
     rx, ry, rw, rh = rect
     src = [int(w * rx), int(h * ry), int(w * rw) // 2 * 2, int(h * rh) // 2 * 2]
@@ -560,8 +648,20 @@ def layout_graph(cfg, layout, w, h, inp, shop=()):
             ys, dt, di = int(h * cfg.get("shop_split", 0.8667)), int(round(h * cfg.get("shop_top_dy", -0.0296))), \
                 int(round(h * cfg.get("shop_items_dy", -0.037)))
             h1 = max(0, min(sh, ys - sy))
-            if 0 < h1 < sh:
-                g += [f"[ls]split=2[lsa][lsb]",
+            xc = int(w * cfg.get("shop_circle_x", 0.0458)) // 2 * 2
+            dc = int(round(h * cfg.get("shop_circle_dy", -0.0463)))
+            ct = max(sy, int(h * cfg.get("shop_circle_top", 0.8148)))
+            cw, pad = xc - sx, ct - sy
+            if 0 < h1 < sh and 0 < cw < sw and 0 <= pad < h1:
+                g += [f"[ls]format=yuv444p,split=3[lsa][lsb][lsc]",   # 4:4:4 so odd crop sizes stay exact (no black seam rows)
+                      f"[lsc]crop={cw}:{h1 - pad}:{sx}:{max(0, ct + dc)}"
+                      + (f",pad={cw}:{h1}:0:{pad},fillborders=top={pad}:mode=smear" if pad else "") + "[sc]",
+                      f"[lsa]crop={sw - cw}:{h1}:{xc}:{max(0, sy + dt)}[sa]",
+                      f"[sc][sa]hstack[stop]",
+                      f"[lsb]crop={sw}:{sh - h1}:{sx}:{max(0, min(h - (sh - h1), ys + di))}[sb]",
+                      f"[stop][sb]vstack,scale={it['w']}:{it['h']},setsar=1[its]"]
+            elif 0 < h1 < sh:
+                g += [f"[ls]format=yuv444p,split=2[lsa][lsb]",
                       f"[lsa]crop={sw}:{h1}:{sx}:{max(0, sy + dt)}[sa]",
                       f"[lsb]crop={sw}:{sh - h1}:{sx}:{max(0, min(h - (sh - h1), ys + di))}[sb]",
                       f"[sa][sb]vstack,scale={it['w']}:{it['h']},setsar=1[its]"]
