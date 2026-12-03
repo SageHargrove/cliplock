@@ -693,8 +693,7 @@ def find_sinners(cfg, src, log=print):
 
 def sinner_hits(cfg, src, a, b):
     """Inside a stretch at the machine, find the first and last hit. Every punch lights the room up warm gold for
-    ~0.3 s, and hits come at a steady ~1.5 s rhythm, so the longest chain of evenly spaced warm flashes is the
-    machine being hit. The suggested cut keeps the first punch landing (onset + 0.3 s) and jumps to just after the
+    ~0.3 s; the longest run of those flashes with the ritual candles on screen is the machine being hit. The suggested cut keeps the first punch landing (onset + 0.3 s) and jumps to just after the
     last punch lands (onset + 0.2 s, as the sign comes up), so one punch seems to finish it.
     None if there's no chain (walked past it, or a green fight that only looked like one)."""
     import numpy as np
@@ -707,7 +706,11 @@ def sinner_hits(cfg, src, a, b):
     n = fr.size // (108 * 192 * 3)
     if n < 20:
         return None
-    x = fr[:n * 108 * 192 * 3].reshape(n, 108, 192, 3)[:, 10:70, 30:160].astype(np.int16)
+    full = fr[:n * 108 * 192 * 3].reshape(n, 108, 192, 3)
+    c = full[:, 14:100, 20:150].astype(np.int16)
+    candles = ((c[..., 1] > 170) & (c[..., 0] < 120) & (c[..., 2] * 100 >= 40 * c[..., 1])
+               & (c[..., 2] * 100 <= 72 * c[..., 1])).sum((1, 2))
+    x = full[:, 10:70, 30:160].astype(np.int16)
     r, g, bl = x[..., 0], x[..., 1], x[..., 2]
     warm = ((r > 110) & (r - bl > 50) & (g > 60)).mean((1, 2)) * 100
     lum = x.mean((1, 2, 3))
@@ -718,16 +721,19 @@ def sinner_hits(cfg, src, a, b):
         if warm[i] >= max(12, 1.9 * prev) and warm[i - 1] < max(12, 1.9 * prev) and lum[i - 1] < 48 \
                 and (not onsets or i - onsets[-1] > 6):
             onsets.append(i)
+    # Punches come every ~1 to 2.5 s depending on where you stand and what you swing with, so the spacing is only
+    # loosely limited (0.6 to 2.7 s; the slowest seen is 2.3 s). What makes it a sinner and not a fight is the ritual candles being on screen
+    # the whole time: in real ones 3 of every 4 frames show 20+ candle pixels; in fights nearby, under 2.
     best = []
-    for k in range(len(onsets)):          # longest chain with 1.0 to 2.7 s between punches
+    for k in range(len(onsets)):
         chain = [onsets[k]]
         for j in onsets[k + 1:]:
             gap = (j - chain[-1]) / fps
-            if 1.0 <= gap <= 2.7:
-                chain.append(j)
-            elif gap > 2.7:
+            if gap > 2.7:
                 break
-        if len(chain) > len(best):
+            chain.append(j)
+        # most frames (not just some) must show candles: green ability effects can flash candle-colored for a moment
+        if len(chain) >= 3 and np.percentile(candles[chain[0]:chain[-1] + 1], 25) >= 12 and len(chain) > len(best):
             best = chain
     if len(best) < 3:
         return None

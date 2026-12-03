@@ -374,17 +374,54 @@ def retranscribe(name):
     return jsonify({"ok": True})
 
 
+def trash_dir():
+    d = Path(cfg()["work_dir"]) / "_trash"
+    d.mkdir(exist_ok=True)
+    return d
+
+
+def soft_remove(c, name):
+    """Move the clip's work folder to _trash (so Undo can bring it back). The source video and rendered short stay."""
+    p = Path(c["work_dir"]) / name
+    src = Path(shorts.load_meta(p).get("source", ""))
+    dest = trash_dir() / name
+    if dest.exists():
+        shutil.rmtree(dest)
+    shutil.move(str(p), str(dest))
+    if c.get("inbox") and in_inbox(c, src):   # don't offer it again in Pick clips
+        shorts.save_cfg({"inbox_hidden": sorted(set(cfg().get("inbox_hidden") or []) | {src.name})})
+
+
+def empty_trash(keep=()):
+    for d in trash_dir().iterdir():
+        if d.name not in keep:
+            shutil.rmtree(d, ignore_errors=True)
+
+
 @app.delete("/api/clip/<name>")
 def remove_clip(name):
-    p = wd(name)
+    wd(name)
     if name in busy_names():
         return jsonify({"error": "busy"}), 409
+    empty_trash()
+    soft_remove(cfg(), name)
+    return jsonify({"ok": True, "done": [name]})
+
+
+@app.post("/api/clips/restore")
+def restore_clips():
     c = cfg()
-    src = Path(shorts.load_meta(p).get("source", ""))
-    shutil.rmtree(p)   # only the clip's work folder; the source video and any rendered short are kept
-    if c.get("inbox") and in_inbox(c, src):   # don't offer it again in Pick clips
-        shorts.save_cfg({"inbox_hidden": sorted(set(c.get("inbox_hidden") or []) | {src.name})})
-    return jsonify({"ok": True})
+    back = []
+    for n in (request.get_json(force=True) or {}).get("names") or []:
+        t, p = trash_dir() / n, Path(c["work_dir"]) / n
+        if t.is_dir() and not p.exists():
+            shutil.move(str(t), str(p))
+            src = Path(shorts.load_meta(p).get("source", ""))
+            hidden = set(cfg().get("inbox_hidden") or [])
+            if src.name in hidden:
+                shorts.save_cfg({"inbox_hidden": sorted(hidden - {src.name})})
+            back.append(n)
+    return jsonify({"restored": back})
 
 
 @app.post("/api/clips/bulk")
@@ -409,10 +446,9 @@ def bulk():
             if n in busy:
                 skipped.append(n)
                 continue
-            src = Path(shorts.load_meta(p).get("source", ""))
-            shutil.rmtree(p)   # only cliplock's work folder; the source video and any rendered short stay on disk
-            if c.get("inbox") and in_inbox(c, src):   # and keep it from coming back in Pick clips
-                shorts.save_cfg({"inbox_hidden": sorted(set(cfg().get("inbox_hidden") or []) | {src.name})})
+            if not done:
+                empty_trash()     # only the latest removal can be undone
+            soft_remove(c, n)
         done.append(n)
     return jsonify({"done": done, "skipped": skipped})
 

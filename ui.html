@@ -178,6 +178,7 @@
   .crow input { padding:4px 6px; font-size:13px; }
   .crow button { padding:3px 0; font-size:12px; }
   .spk { width:26px; height:26px; border-radius:50%; padding:0 !important; font-weight:700; color:#111; border:none; }
+  #toast button { padding:3px 10px; }
   #toast { position:fixed; bottom:16px; left:50%; transform:translateX(-50%); background:#24272c; border:1px solid var(--line); padding:9px 16px; border-radius:8px; display:none; z-index:20; }
   dialog { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:12px; width:min(820px, 95vw); max-height:92vh; }
   #picker { width:min(1100px, 96vw); }
@@ -288,7 +289,16 @@ let S = null, cfg = null, cur = null, caps = [], segs = [], dirty = false, tab =
 let actx = null, gainNode = null;
 const f2 = t => (t == null || t === '') ? '' : (+t).toFixed(2);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-function toast(m, ms=3200){ const t=$('#toast'); t.textContent=m; t.style.display='block'; clearTimeout(t._h); t._h=setTimeout(()=>t.style.display='none', ms); }
+function toast(m, ms=3200, action){
+  const t=$('#toast'); t.textContent=m; t.style.display='block'; clearTimeout(t._h);
+  if(action){ const b = document.createElement('button'); b.textContent = action.label; b.style.marginLeft = '12px'; b.onclick = () => { t.style.display = 'none'; action.run(); }; t.appendChild(b); }
+  t._h=setTimeout(()=>t.style.display='none', ms);
+}
+function removedToast(names){
+  toast(`Removed ${names.length} clip${names.length > 1 ? 's' : ''}`, 8000, {label:'Undo', run: async () => {
+    const r = await post('/api/clips/restore', {names}); toast(`Restored ${r.restored.length}`); refresh();
+  }});
+}
 async function api(url, opt={}){ const r = await fetch(url, opt); const j = await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error || r.statusText); return j; }
 const post = (url, body) => api(url, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body||{})});
 const spkColor = i => '#' + (cfg.speaker_colors || ['FFFFFF'])[i % (cfg.speaker_colors || ['FFFFFF']).length];
@@ -342,11 +352,9 @@ function renderListHead(){
   $('#bkFav').onclick = async () => { await go(S.clips.filter(c => listSel.has(c.name)).every(c => c.fav) ? 'unfav' : 'fav'); refresh(); };
   $('#bkRender').onclick = async () => { if(cur && listSel.has(cur.name) && dirty) await save(); await go('render'); toast(`Rendering ${listSel.size} clip(s)...`); refresh(); };
   $('#bkDel').onclick = async () => {
-    const b = $('#bkDel');
-    if(!b.dataset.arm){ b.dataset.arm = 1; b.textContent = `Really remove ${listSel.size}?`; setTimeout(() => { if(b.isConnected){ delete b.dataset.arm; b.textContent = 'Remove'; } }, 3000); return; }
     const r = await go('remove');
     if(cur && r.done.includes(cur.name)){ cur = null; dirty = false; renderMain(); }
-    toast(`Removed ${r.done.length} clip(s). Videos and rendered shorts stay on disk.`); listSel.clear(); refresh();
+    removedToast(r.done); listSel.clear(); refresh();
   };
   if($('#bkRename')) $('#bkRename').onclick = () => {
     const box = $('#bkRenameBox'), c = S.clips.find(x => listSel.has(x.name));
@@ -569,7 +577,7 @@ function renderMain(){
   $('#saveBtn').onclick = () => save().then(() => toast('Saved'));
   $('#renderBtn').onclick = async () => { await save(); await post(`/api/clip/${enc()}/render`); cur._busy = true; updateStatus(); toast('Rendering... it shows under "Rendered short" when done'); refresh(); };
   $('#retx').onclick = async () => { if(!confirm('Re-transcribe? Your caption edits will be replaced.')) return; await post(`/api/clip/${enc()}/retranscribe`); cur._busy = true; toast('Transcribing...'); refresh(); };
-  $('#del').onclick = async () => { if(!confirm('Remove this clip from cliplock? The original video and any rendered short stay on disk, and it won\'t show up in Pick clips again.')) return; await api(`/api/clip/${enc()}`, {method:'DELETE'}); cur = null; dirty = false; refresh(); renderMain(); };
+  $('#del').onclick = async () => { const n = cur.name; await api(`/api/clip/${enc()}`, {method:'DELETE'}); cur = null; dirty = false; refresh(); renderMain(); removedToast([n]); };
   $('#addCap').onclick = () => { const t = v.currentTime; caps.push({s:+t.toFixed(2), e:+(t+0.8).toFixed(2), t:'TEXT', spk:0, on:true}); sortCaps(); markDirty(); renderCaps(); };
   $('#splitCap').onclick = splitCaption;
   $('#allOn').onclick = () => { caps.forEach(c => c.on = true); markDirty(); renderCaps(); renderTimeline(); };
