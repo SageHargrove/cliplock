@@ -42,6 +42,8 @@ DEFAULTS = {
     "title_color": "D7261E",
     "title_outline": "FFFFFF",
     "title_y": 70,
+    "title_italic": True,
+    "positions": {"crop": {}, "stack": {}},   # dragged spots per layout: title [x,y top], brand [cx,cy], caption_x, hp [x,y]
     # stack layout
     "stack_bg": "black",              # black | blur
     "game_panel_y": 400,
@@ -63,7 +65,8 @@ DEFAULTS = {
     "brand_size": 64,
     "brand_pos": "under_title",
     "shop_detect": True,            # the shop moves the items panel up and covers the HP bar
-    "shop_items_dy": -0.036,       # how far the items panel moves in the shop (fraction of screen height)       # under_title | above_captions
+    "shop_items_dy": -0.036,
+    "shop_items_trim": 0.022,      # top strip of the items panel blanked in the shop (fraction of screen height)       # how far the items panel moves in the shop (fraction of screen height)       # under_title | above_captions
 }
 
 VIDEO_EXT = {".mp4", ".mkv", ".mov", ".webm"}
@@ -343,9 +346,16 @@ def ass_escape(s):
     return s.replace("\\", "\\\\").replace("{", "(").replace("}", ")")
 
 
+def placed(cfg, layout):
+    return ((cfg.get("positions") or {}).get(layout)) or {}
+
+
 def build_ass(cfg, caps, title, duration, layout):
     cy_cfg = cfg["caption_y"]
     cy = int(1920 * (cy_cfg.get(layout, 0.68) if isinstance(cy_cfg, dict) else cy_cfg))
+    pl = placed(cfg, layout)
+    cx = int(pl.get("caption_x", 540))
+    tx, ty = pl.get("title") or (540, cfg["title_y"])
     hl = ass_color(cfg["caption_highlight"])
     spk_colors = cfg.get("speaker_colors") or [cfg.get("caption_color", "FFFFFF")]
     lines = [
@@ -358,18 +368,18 @@ def build_ass(cfg, caps, title, duration, layout):
         f"Style: Cap,{cfg['caption_font']},{cfg['caption_size']},&H00FFFFFF,&H00FFFFFF,{ass_color(cfg['caption_outline'])},"
         f"&H96000000,-1,0,0,0,100,100,0,0,1,{cfg['caption_outline_w']},3,5,60,60,0,1",
         f"Style: Title,{cfg['title_font']},{cfg['title_size']},{ass_color(cfg['title_color'])},&H00FFFFFF,"
-        f"{ass_color(cfg['title_outline'])},&HA0000000,-1,-1,0,0,100,100,0,0,1,6,6,8,50,50,0,1",
+        f"{ass_color(cfg['title_outline'])},&HA0000000,-1,{-1 if cfg.get('title_italic', True) else 0},0,0,100,100,0,0,1,6,6,8,50,50,0,1",
         f"Style: Brand,{cfg['caption_font']},40,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,4,2,5,0,0,0,1",
         "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
     bg = brand_geometry(cfg, layout, title)
     if bg and bg["text"]:
-        pos = f"\\an5\\pos(540,{bg['y']})" if bg["centered"] else f"\\an4\\pos({bg['text_x']},{bg['y']})"
+        pos = f"\\an5\\pos({bg['x0'] + bg['w'] // 2},{bg['y']})" if bg["centered"] else f"\\an4\\pos({bg['text_x']},{bg['y']})"
         lines.append(f"Dialogue: 2,{ass_time(0)},{ass_time(duration)},Brand,,0,0,0,,{{{pos}\\fs{bg['font_size']}}}"
                      + ass_escape(bg["text"]))
     if title.strip():
         lines.append(f"Dialogue: 1,{ass_time(0)},{ass_time(duration)},Title,,0,0,0,,"
-                     f"{{\\pos(540,{cfg['title_y']})}}{ass_escape(title.strip().upper())}")
+                     f"{{\\pos({int(tx)},{int(ty)})}}{ass_escape(title.strip().upper())}")
     for c in caps:
         words = c["t"].upper().split() if cfg["caption_upper"] else c["t"].split()
         if not words:
@@ -381,7 +391,7 @@ def build_ass(cfg, caps, title, duration, layout):
             ws, we = a + i * step, (b if i == len(words) - 1 else a + (i + 1) * step)
             parts = [f"{{\\c{hl}\\fscx112\\fscy112}}{ass_escape(w)}{{\\c{base}\\fscx100\\fscy100}}" if j == i
                      else ass_escape(w) for j, w in enumerate(words)]
-            lines.append(f"Dialogue: 0,{ass_time(ws)},{ass_time(we)},Cap,,0,0,0,,{{\\pos(540,{cy})\\c{base}}}"
+            lines.append(f"Dialogue: 0,{ass_time(ws)},{ass_time(we)},Cap,,0,0,0,,{{\\pos({cx},{cy})\\c{base}}}"
                          + " ".join(parts))
     return "\n".join(lines) + "\n"
 
@@ -440,14 +450,21 @@ def brand_geometry(cfg, layout, title=""):
     if not cfg.get("brand_enabled") or not (text or logo):
         return None
     size = int(cfg.get("brand_size", 64))
-    if cfg.get("brand_pos") == "above_captions":
-        cy_cfg = cfg["caption_y"]
-        cy = 1920 * (cy_cfg.get(layout, 0.68) if isinstance(cy_cfg, dict) else cy_cfg)
-        y = int(cy - cfg["caption_size"] * 1.1 - size / 2)
+    pos = cfg.get("brand_pos") or "under_title"
+    pos = "bottom_left" if pos == "above_captions" else pos
+    if layout == "stack":
+        top_y, bottom_y = int(cfg["game_panel_y"] - size / 2 - 16), int(cfg["game_panel_y"] + cfg["game_panel_h"] - size / 2 - 24)
+    else:
+        top_y, bottom_y = int(1920 * 0.135), int(1920 * 0.875)
+    if pos.startswith("top_"):
+        y = top_y
+    elif pos.startswith("bottom_"):
+        y = bottom_y
     else:
         n = title_lines(cfg, title)
+        ty = (placed(cfg, layout).get("title") or (540, cfg["title_y"]))[1]
         if n:
-            y = int(cfg["title_y"] + n * cfg["title_size"] * 1.05 + 24 + size / 2)
+            y = int(ty + n * cfg["title_size"] * 1.05 + 24 + size / 2)
         elif layout == "stack":
             y = int(cfg["game_panel_y"] / 2)
         else:
@@ -461,8 +478,12 @@ def brand_geometry(cfg, layout, title=""):
             lh = size // 2 * 2
             lw = int(dims[0] * lh / dims[1]) // 2 * 2
     gap = 14 if (lw and tw) else 0
-    x0 = 540 - (lw + gap + tw) // 2
-    return {"y": y, "font_size": fs, "text": text, "text_x": x0 + lw + gap, "centered": not lw,
+    total = lw + gap + tw
+    x0 = 36 if pos.endswith("_left") else 1080 - 36 - total if pos.endswith("_right") else 540 - total // 2
+    drag = placed(cfg, layout).get("brand")
+    if drag:
+        x0, y = int(drag[0] - total / 2), int(drag[1])
+    return {"y": y, "x0": x0, "w": total, "font_size": fs, "text": text, "text_x": x0 + lw + gap, "centered": not lw,
             "logo": {"x": x0, "y": y - lh // 2, "w": lw, "h": lh} if lw else None}
 
 
@@ -481,6 +502,9 @@ def hp_geometry(cfg, layout, w, h):
     else:
         y = int(1920 * 0.46)
     x = 1080 - ow - 20 if cfg.get("hp_side", "right") == "right" else 20
+    drag = placed(cfg, layout).get("hp")
+    if drag:
+        x, y = int(drag[0]), int(drag[1])
     return {"x": x, "y": y, "w": ow, "h": oh, "src": src}
 
 
@@ -518,7 +542,10 @@ def layout_graph(cfg, layout, w, h, inp, shop=()):
         last = "t2"
         if shop_items:
             sy2 = max(0, min(h - sh, sy + int(h * cfg.get("shop_items_dy", -0.036))))
-            g.append(f"[ls]crop={sw}:{sh}:{sx}:{sy2},scale={it['w']}:{it['h']},setsar=1[its]")
+            # the shop draws stat spikes just above the souls row; blank the top strip so their glow doesn't peek in
+            t = max(0, min(sh - 2, int(h * cfg.get("shop_items_trim", 0.022))))
+            g.append(f"[ls]crop={sw}:{sh - t}:{sx}:{sy2 + t},pad={sw}:{sh}:0:{t}:color=black,"
+                     f"scale={it['w']}:{it['h']},setsar=1[its]")
             g.append(f"[t2][its]overlay={it['x']}:{it['y']}:enable='{in_shop}'[t2s]")
             last = "t2s"
     else:
@@ -539,7 +566,7 @@ def stamp(wd, cfg=None):
     meta = load_meta(wd)
     meta.pop("rendered", None)
     style = {k: (cfg or load_cfg()).get(k) for k in DEFAULTS if k.startswith(("caption", "title", "speaker", "stack",
-                                                                               "items", "game", "hp", "brand", "shop"))}
+                                                                               "items", "game", "hp", "brand", "shop", "positions"))}
     blob = json.dumps([read_captions(wd), meta, style, read_shop(wd)], sort_keys=True).encode()
     return hashlib.sha1(blob).hexdigest()
 

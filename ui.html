@@ -38,7 +38,7 @@
   .empty { margin:80px auto; color:var(--dim); text-align:center; max-width:420px; }
   .editor { display:grid; grid-template-columns:auto 1fr; gap:16px; align-items:start; }
   .col-prev { display:flex; flex-direction:column; gap:10px; align-items:center; }
-  .tabs { display:flex; gap:4px; }
+  .tabs { display:flex; gap:4px; flex-wrap:wrap; justify-content:center; }
   .tabs button.on { border-color:var(--acc); color:var(--acc); }
   .phone { position:relative; height:min(66vh, 720px); aspect-ratio:9/16; background:#000; border-radius:12px; overflow:hidden; border:1px solid var(--line); }
   .phone video { position:absolute; }
@@ -46,6 +46,7 @@
   .panel > video { inset:0; width:100%; height:100%; object-fit:cover; }
   #items > video, #hp > video { object-fit:fill; inset:auto; }
   #hp { z-index:2; }
+  #items.shop::before { content:''; position:absolute; left:0; right:0; top:0; height:var(--trim, 0px); background:#000; z-index:1; }
   #bgv { inset:0; width:100%; height:100%; object-fit:cover; filter:blur(14px) brightness(.7); transform:scale(1.08); }
   .brand { position:absolute; z-index:3; pointer-events:none; display:none; align-items:center; white-space:nowrap; }
   .brand img { display:block; }
@@ -55,6 +56,14 @@
   .cap { transform:translateY(-50%); font-weight:900; paint-order:stroke fill; line-height:1.1; text-shadow:0 .05em .05em rgba(0,0,0,.55); }
   .cap .hl { display:inline-block; transform:scale(1.12); margin:0 .12em; }
   .ttl { font-style:italic; text-transform:uppercase; paint-order:stroke fill; text-shadow:.04em .06em .04em rgba(0,0,0,.7); line-height:1.05; }
+  .ttl { left:50%; right:auto; width:92%; transform:translateX(-50%); }
+  .ttl.straight { font-style:normal; }
+  .cap { left:50%; right:auto; width:92%; transform:translate(-50%,-50%); }
+  .phone.moving .ov, .phone.moving .brand, .phone.moving #hp { pointer-events:auto; cursor:move; outline:2px dashed rgba(240,200,90,.9); outline-offset:2px; }
+  .phone.moving .pctl { display:none; }
+  .ph-ghost { opacity:.45; }
+  .tpre { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px; }
+  .tpre button { font:italic 900 15px Impact, sans-serif; padding:4px 10px; background:#111; letter-spacing:.5px; }
   .transport { display:flex; gap:6px; align-items:center; }
   .col-edit { display:flex; flex-direction:column; gap:12px; min-width:360px; }
   .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
@@ -185,6 +194,8 @@
     <span class="dim">x</span><input type="number" id="hx" step="0.005"><span class="dim">y</span><input type="number" id="hy" step="0.005">
     <span class="dim">w</span><input type="number" id="hw" step="0.005"><span class="dim">h</span><input type="number" id="hh" step="0.005">
     <span class="dim">size</span><input type="number" id="hsz" min="120" max="900" step="10"></div>
+  <div class="row"><label>Shop shift</label><input type="number" id="shopDy" step="0.002" min="-0.1" max="0.1"><span class="dim">how far the items panel moves up in the shop (more negative = higher)</span>
+    <span class="dim" style="margin-left:8px">blank top</span><input type="number" id="shopTrim" step="0.002" min="0" max="0.1"></div>
   <div class="row"><button id="previewBox">Check boxes on current clip</button></div>
   <div class="dim">Fractions of the screen. Pause a clip on a frame where your items and HP show, then check: yellow lines every 5%, red box = items, cyan box = HP bar.</div>
   <img id="gridImg" alt="">
@@ -268,7 +279,9 @@ function renderMain(){
   m.innerHTML = `
   <div class="editor">
     <div class="col-prev">
-      <div class="tabs"><button id="tSrc">Edit preview</button><button id="tOut">Rendered short</button></div>
+      <div class="tabs"><button id="tSrc">Edit preview</button><button id="tOut">Rendered short</button>
+        <button id="moveBtn" title="Drag the title, badge, captions and HP bar to where you want them">✥ Move things</button>
+        <button id="resetPos" style="display:none" title="Put everything back where it starts for this layout">Reset spots</button></div>
       <div class="phone" id="phone">
         <video id="bgv" muted playsinline preload="auto"></video>
         <div class="panel" id="game"><video id="vid" playsinline preload="auto"></video></div>
@@ -316,7 +329,9 @@ function renderMain(){
             <span class="dim">stack</span><input type="number" id="sYstack" step="0.01" min="0.1" max="0.9"><span class="dim">keep under ~0.8</span></div>
         </div>
         <div class="spane" data-p="ttl">
-          <div class="row"><label>Font</label><input id="sTFont" list="fonts" style="width:180px"><span class="dim">size</span><input type="number" id="sTSize" min="40" max="240"></div>
+          <div class="tpre" id="tPresets"></div>
+          <div class="row"><label>Font</label><input id="sTFont" list="fonts" style="width:180px"><span class="dim">size</span><input type="number" id="sTSize" min="40" max="240">
+            <label style="width:auto"><input type="checkbox" id="sTItal"> Italic</label></div>
           <div class="row"><label>Colors</label><span class="dim">fill</span><input type="color" id="sTCol"><span class="dim">outline</span><input type="color" id="sTOut"></div>
           <div class="dim">The title text itself is per clip, in the Clip card above.</div>
         </div>
@@ -324,7 +339,8 @@ function renderMain(){
           <div class="hint" id="bHint">No logo yet, so the badge is text only. Download the Twitch "Glitch" logo PNG from Twitch's brand assets page and upload it here.</div>
           <div class="row"><label>Show</label><label style="width:auto"><input type="checkbox" id="bOn"> Logo + handle on every short</label></div>
           <div class="row"><label>Handle</label><input id="bTxt" style="width:160px" placeholder="snairdl"><span class="dim">size</span><input type="number" id="bSize" min="30" max="160"></div>
-          <div class="row"><label>Position</label><select id="bPos"><option value="under_title">Under the title</option><option value="above_captions">Just above captions</option></select></div>
+          <div class="row"><label>Position</label><select id="bPos"><option value="under_title">Under the title</option><option value="top_left">Top left</option><option value="top_right">Top right</option><option value="bottom_left">Bottom left</option><option value="bottom_right">Bottom right</option></select>
+            <span class="dim">or drag it with Move things</span></div>
           <div class="row"><label>Logo</label><input type="file" id="bLogo" accept="image/png,image/jpeg,image/webp" style="max-width:240px"><span class="dim" id="bLogoState"></span></div>
         </div>
         <div class="spane" data-p="lay">
@@ -372,7 +388,7 @@ function renderMain(){
   $('#tSrc').onclick = () => { tab='source'; setTab(); };
   $('#tOut').onclick = () => { tab='output'; setTab(); };
   const v = $('#vid');
-  setupPlayer();
+  setupPlayer(); setupMove();
   v.addEventListener('play', () => { setPlayIcon(); slaves().forEach(x => x.play().catch(()=>{})); });
   v.addEventListener('pause', () => { setPlayIcon(); slaves().forEach(x => x.pause()); });
   v.addEventListener('seeked', () => slaves().forEach(x => x.currentTime = v.currentTime));
@@ -432,7 +448,7 @@ function applyVol(){ const b = $('#mute'); if(!b) return; const on = pmuted ? 0 
 function setupPlayer(){
   const ph = $('#phone'), bar = $('#pbar');
   setPlayIcon(); applyVol(); $('#fs').innerHTML = ICON.fs;
-  ph.addEventListener('click', e => { if(tab === 'source' && !e.target.closest('#pctl') && e.target.id !== 'outv') togglePlay(); });
+  ph.addEventListener('click', e => { if(tab === 'source' && !moving && !e.target.closest('#pctl') && e.target.id !== 'outv') togglePlay(); });
   ph.style.cursor = 'pointer';
   $('#pctl').addEventListener('click', e => e.stopPropagation());
   $('#play').onclick = togglePlay;
@@ -489,6 +505,7 @@ function applyLayout(){
       Object.assign(iv.style, {width:(cur.width*zx)+'px', height:(cur.height*zy)+'px', left:(-sx*zx)+'px', top:(-sy*zy)+'px'});
       const sy2 = Math.max(0, Math.min(cur.height - sh, sy + Math.round(cur.height * (cfg.shop_items_dy ?? -0.036))));
       iv.dataset.top = -sy*zy; iv.dataset.shopTop = -sy2*zy;
+      items.style.setProperty('--trim', (cur.height * (cfg.shop_items_trim ?? 0.022) * zy) + 'px');
     } else items.style.display = 'none';
   }
   const hp = cur.hp && cur.hp[layout], hpd = $('#hp');
@@ -511,9 +528,15 @@ function updateOverlay(){
   cap.style.display = ttl.style.display = src ? '' : 'none';
   Object.assign(cap.style, {top:(yc*100)+'%', fontSize:(H*cfg.caption_size/1920)+'px', fontFamily:`"${cfg.caption_font}", "Arial Black", sans-serif`,
     webkitTextStroke:`${(2*cfg.caption_outline_w/cfg.caption_size).toFixed(3)}em #${cfg.caption_outline}`});
-  Object.assign(ttl.style, {top:(cfg.title_y/1920*100)+'%', fontSize:(H*cfg.title_size/1920)+'px', color:'#'+cfg.title_color,
+  const pl = (cfg.positions || {})[layout] || {}, tp = pl.title || [540, cfg.title_y];
+  ttl.classList.toggle('straight', cfg.title_italic === false);
+  cap.style.left = ((pl.caption_x ?? 540) / 1080 * 100) + '%';
+  ttl.style.left = (tp[0] / 1080 * 100) + '%';
+  Object.assign(ttl.style, {top:(tp[1]/1920*100)+'%', fontSize:(H*cfg.title_size/1920)+'px', color:'#'+cfg.title_color,
     fontFamily:`"${cfg.title_font}", Impact, sans-serif`, webkitTextStroke:`0.08em #${cfg.title_outline}`});
-  ttl.textContent = $('#title').value;
+  ttl.textContent = $('#title').value || (moving ? 'TITLE GOES HERE' : '');
+  ttl.classList.toggle('ph-ghost', moving && !$('#title').value);
+  if(moving && !cap.textContent.trim()){ cap.innerHTML = 'CAPTIONS GO HERE'; cap.style.color = '#fff'; }
   const b = cur && cur.brand && cur.brand[layout], bd = $('#brand');
   if(b && src){
     const k = H / 1920, img = $('#brandImg'), sp = $('#brandTxt');
@@ -521,7 +544,8 @@ function updateOverlay(){
     if(b.logo){ img.style.display = ''; img.src = '/media/brand-logo?v=' + (window._logoV || 0); img.style.height = (b.logo.h * k) + 'px'; } else img.style.display = 'none';
     sp.textContent = b.text; sp.style.fontSize = (b.font_size * k) + 'px'; sp.style.fontFamily = `"${cfg.caption_font}", "Arial Black", sans-serif`;
     const total = (b.logo ? b.logo.w * k : 0) + (b.logo && b.text ? 14 * k : 0) + bd.querySelector('span').offsetWidth;
-    bd.style.left = (W => (W - (bd.offsetWidth || total)) / 2)(ph.clientWidth) + 'px';
+    const w = bd.offsetWidth || total;
+    bd.style.left = (b.x0 != null ? (b.x0 + b.w / 2) * k - w / 2 : (ph.clientWidth - w) / 2) + 'px';
     bd.style.top = (b.y * k) + 'px'; bd.style.transform = 'translateY(-50%)';
   } else bd.style.display = 'none';
 }
@@ -719,13 +743,58 @@ async function save(){
   Object.assign(cur, info); dirty = false; sortCaps(); renderCaps(); updateStatus(); refresh();
 }
 
+// ---------- move things: drag title / badge / captions / HP bar, saved per layout ----------
+var moving = false;
+function setupMove(){
+  const ph = $('#phone');
+  $('#moveBtn').onclick = () => {
+    moving = !moving; if(moving) $('#vid').pause();
+    $('#moveBtn').classList.toggle('on', moving); $('#resetPos').style.display = moving ? '' : 'none';
+    ph.classList.toggle('moving', moving); updateOverlay();
+    if(moving) toast('Drag the title, badge, captions or HP bar. Click Move things again when done.');
+  };
+  $('#resetPos').onclick = async () => {
+    const layout = $('#layout').value, pos = {...(cfg.positions || {})}; pos[layout] = {};
+    const cy = typeof cfg.caption_y === 'object' ? {...cfg.caption_y} : {crop:cfg.caption_y, stack:cfg.caption_y};
+    cy[layout] = layout === 'stack' ? 0.64 : 0.72;
+    cfg = await post('/api/config', {positions:pos, caption_y:cy}); await refreshGeometry(); fillStyle(); refresh();
+  };
+  [['#ttl','title'], ['#brand','brand'], ['#cap','caption'], ['#hp','hp']].forEach(([sel, what]) => {
+    const el = $(sel);
+    el.addEventListener('pointerdown', e => {
+      if(!moving) return;
+      e.preventDefault(); e.stopPropagation(); el.setPointerCapture(e.pointerId);
+      const k = ph.clientHeight / 1920, x0 = e.clientX, y0 = e.clientY, l0 = el.offsetLeft, t0 = el.offsetTop;
+      el.onpointermove = m => { el.style.left = (l0 + m.clientX - x0) + 'px'; el.style.top = (t0 + m.clientY - y0) + 'px'; };
+      el.onpointerup = async m => {
+        el.onpointermove = el.onpointerup = null;
+        const dx = (m.clientX - x0) / k, dy = (m.clientY - y0) / k;
+        if(Math.abs(dx) < 2 && Math.abs(dy) < 2) return updateOverlay();
+        const layout = $('#layout').value, pos = JSON.parse(JSON.stringify(cfg.positions || {})), pl = pos[layout] = pos[layout] || {};
+        const clampX = x => Math.round(Math.max(0, Math.min(1080, x))), clampY = y => Math.round(Math.max(0, Math.min(1920, y)));
+        const body = {positions:pos};
+        if(what === 'title'){ const t = pl.title || [540, cfg.title_y]; pl.title = [clampX(t[0] + dx), clampY(t[1] + dy)]; }
+        if(what === 'brand'){ const b = cur.brand[layout]; pl.brand = [clampX(b.x0 + b.w / 2 + dx), clampY(b.y + dy)]; }
+        if(what === 'hp'){ const h = cur.hp[layout]; pl.hp = [clampX(h.x + dx), clampY(h.y + dy)]; }
+        if(what === 'caption'){
+          pl.caption_x = clampX((pl.caption_x ?? 540) + dx);
+          const cy = typeof cfg.caption_y === 'object' ? {...cfg.caption_y} : {crop:cfg.caption_y, stack:cfg.caption_y};
+          cy[layout] = +Math.max(0.05, Math.min(0.97, (cy[layout] ?? 0.68) + dy / 1920)).toFixed(3); body.caption_y = cy;
+        }
+        try { cfg = await post('/api/config', body); await refreshGeometry(); fillStyle(); refresh(); }
+        catch(err){ toast('Not saved: ' + err.message); }
+      };
+    });
+  });
+}
+
 // the shop moves the items panel up and covers the HP bar; mirror what the renderer does
 function applyShop(t){
   const on = !!(cfg.shop_detect !== false && cur.shop && cur.shop.some(([a, b]) => t >= a && t < b));
   if(on === window._inShop) return;
   window._inShop = on;
   const iv = $('#itv'), hpd = $('#hp');
-  if(iv && iv.dataset.top) iv.style.top = (on ? iv.dataset.shopTop : iv.dataset.top) + 'px';
+  if(iv && iv.dataset.top){ iv.style.top = (on ? iv.dataset.shopTop : iv.dataset.top) + 'px'; $('#items').classList.toggle('shop', on); }
   if(hpd && hpd.dataset.on) hpd.style.display = on ? 'none' : '';
 }
 
@@ -746,7 +815,7 @@ function tick(){
     updatePlayer(t); applyShop(t);
     const cap = $('#cap'), i = caps.findIndex(c => c.on !== false && t >= c.s && t < c.e);
     document.querySelectorAll('.crow').forEach(r => r.classList.toggle('on', +r.dataset.i === i));
-    if(i < 0){ cap.innerHTML = ''; }
+    if(i < 0){ cap.innerHTML = moving ? 'CAPTIONS GO HERE' : ''; if(moving) cap.style.color = '#fff'; }
     else {
       const c = caps[i]; let words = c.t.trim().split(/\s+/).filter(Boolean);
       if(cfg.caption_upper) words = words.map(w => w.toUpperCase());
@@ -794,6 +863,7 @@ function fillStyle(){
   $('#sHl').value = hex(c.caption_highlight); $('#sOut').value = hex(c.caption_outline); $('#sOutW').value = c.caption_outline_w;
   const cy = typeof c.caption_y === 'object' ? c.caption_y : {crop:c.caption_y, stack:c.caption_y};
   $('#sYcrop').value = cy.crop; $('#sYstack').value = cy.stack;
+  $('#sTItal').checked = c.title_italic !== false;
   $('#sTFont').value = c.title_font; $('#sTSize').value = c.title_size; $('#sTCol').value = hex(c.title_color); $('#sTOut').value = hex(c.title_outline);
   $('#bOn').checked = !!c.brand_enabled; $('#bTxt').value = c.brand_text || ''; $('#bSize').value = c.brand_size || 64; $('#bPos').value = c.brand_pos || 'under_title';
   const hasLogo = cur && cur.brand && (cur.brand.crop?.logo || cur.brand.stack?.logo);
@@ -807,7 +877,7 @@ function styleBody(){
     speaker_colors:[0,1,2,3].map(i => unhex($('#sp'+i).value)), caption_highlight:unhex($('#sHl').value),
     caption_outline:unhex($('#sOut').value), caption_outline_w:+$('#sOutW').value,
     caption_y:{crop:+$('#sYcrop').value, stack:+$('#sYstack').value},
-    title_font:$('#sTFont').value.trim() || 'Impact', title_size:+$('#sTSize').value, title_color:unhex($('#sTCol').value), title_outline:unhex($('#sTOut').value),
+    title_font:$('#sTFont').value.trim() || 'Impact', title_size:+$('#sTSize').value, title_color:unhex($('#sTCol').value), title_outline:unhex($('#sTOut').value), title_italic:$('#sTItal').checked,
     brand_enabled:$('#bOn').checked, brand_text:$('#bTxt').value.trim(), brand_size:+$('#bSize').value, brand_pos:$('#bPos').value,
     stack_bg:$('#sBg').value, shop_detect:$('#shopOn').checked, items_fit:$('#sFit').value, hp_side:$('#hpSide').value,
     hp_layouts:[...($('#hpCrop').checked ? ['crop'] : []), ...($('#hpStack').checked ? ['stack'] : [])] };
@@ -822,7 +892,22 @@ async function refreshGeometry(){
   Object.assign(cur, g); applyLayout();
   const hasLogo = cur.brand && (cur.brand.crop?.logo || cur.brand.stack?.logo); if($('#bHint')) $('#bHint').style.display = hasLogo ? 'none' : '';
 }
+const TITLE_PRESETS = [
+  {n:'Classic', f:'Impact', c:'D7261E', o:'FFFFFF', i:true},
+  {n:'Yellow pop', f:'Impact', c:'FFD400', o:'000000', i:true},
+  {n:'Clean', f:'Arial Black', c:'FFFFFF', o:'000000', i:false},
+  {n:'Ice', f:'Impact', c:'2FE6FF', o:'0B1E3A', i:true},
+  {n:'Gold', f:'Arial Black', c:'F5C542', o:'2A1A00', i:false},
+  {n:'Pink', f:'Impact', c:'FF4FA3', o:'FFFFFF', i:true},
+  {n:'Lime', f:'Impact', c:'A6FF3B', o:'102000', i:true},
+];
 function setupStyle(){
+  $('#tPresets').innerHTML = TITLE_PRESETS.map((p, i) => `<button data-i="${i}" style="color:#${p.c};font-family:'${p.f}',Impact;font-style:${p.i ? 'italic' : 'normal'};-webkit-text-stroke:.6px #${p.o}">${p.n}</button>`).join('');
+  $('#tPresets').querySelectorAll('button').forEach(b => b.onclick = () => {
+    const p = TITLE_PRESETS[+b.dataset.i];
+    $('#sTFont').value = p.f; $('#sTCol').value = '#' + p.c; $('#sTOut').value = '#' + p.o; $('#sTItal').checked = p.i;
+    saveStyle();
+  });
   document.querySelectorAll('.stabs button').forEach(b => b.onclick = () => {
     document.querySelectorAll('.stabs button').forEach(x => x.classList.toggle('on', x === b));
     document.querySelectorAll('.spane').forEach(x => x.classList.toggle('on', x.dataset.p === b.dataset.p));
@@ -846,7 +931,7 @@ function openSettings(){
   $('#sInbox').value = c.inbox || ''; $('#sLayout').value = c.layout; $('#sModel').value = c.whisper_model; $('#sWords').value = c.max_words;
   const r = c.items_rect || [0.005, 0.86, 0.27, 0.135]; ['rx','ry','rw','rh'].forEach((id, i) => $('#'+id).value = r[i]);
   const hr = c.hp_rect || [0.2083, 0.6157, 0.1042, 0.2639]; ['hx','hy','hw','hh'].forEach((id, i) => $('#'+id).value = hr[i]);
-  $('#hsz').value = c.hp_height || 360;
+  $('#hsz').value = c.hp_height || 360; $('#shopDy').value = c.shop_items_dy ?? -0.036; $('#shopTrim').value = c.shop_items_trim ?? 0.022;
   $('#gridImg').style.display = 'none';
   $('#settings').showModal();
 }
@@ -861,7 +946,7 @@ $('#previewBox').onclick = () => {
 };
 $('#sSave').onclick = async () => {
   const body = { inbox:$('#sInbox').value.trim().replace(/^"|"$/g, ''), layout:$('#sLayout').value, whisper_model:$('#sModel').value,
-    max_words:+$('#sWords').value, items_rect:rect(), hp_rect:hpRect(), hp_height:+$('#hsz').value };
+    max_words:+$('#sWords').value, items_rect:rect(), hp_rect:hpRect(), hp_height:+$('#hsz').value, shop_items_dy:+$('#shopDy').value, shop_items_trim:+$('#shopTrim').value };
   try { cfg = await post('/api/config', body); toast('Settings saved'); $('#settings').close(); await refreshGeometry(); refresh(); }
   catch(e){ toast(e.message); }
 };
