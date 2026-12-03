@@ -681,7 +681,43 @@ def find_sinners(cfg, src, log=print):
             merged[-1][1] = b
         else:
             merged.append([a, b])
-    return [[round(max(0.0, a - 1), 2), round(b + 1, 2)] for a, b in merged if b - a >= 4]
+    out = []
+    for a, b in merged:
+        if b - a < 4:
+            continue
+        hit = sinner_hits(cfg, src, a, b)
+        if hit:
+            out.append(hit)
+    return out
+
+
+def sinner_hits(cfg, src, a, b):
+    """Inside a stretch at the machine, find the first and last hit. Each hit flashes bright green just above the
+    middle of the screen (the machine), and the last one pays out with the biggest flash. The suggested cut keeps
+    the first hit landing, then jumps to right before the last, so one punch seems to finish it.
+    None if there are no clear hits (walked past it, or a green fight that only looked like one)."""
+    import numpy as np
+    lo = max(0.0, a - 2)
+    p = subprocess.run([cfg["ffmpeg"], "-v", "error", "-ss", f"{lo:.2f}", "-t", f"{b - lo + 3:.2f}", "-i", str(src),
+                        "-an", "-vf", "fps=4,scale=192:108", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                       capture_output=True, **NOWIN)
+    fr = np.frombuffer(p.stdout, np.uint8)
+    n = fr.size // (108 * 192 * 3)
+    if n < 8:
+        return None
+    x = fr[:n * 108 * 192 * 3].reshape(n, 108, 192, 3)[:, 10:45, 40:150].astype(np.int16)
+    r, g, bl = x[..., 0], x[..., 1], x[..., 2]
+    top = ((g > 170) & (g - r > 60) & (bl > 90)).sum((1, 2)).astype(float)
+    base = max(6.0, float(np.median(top)))
+    hits = np.where((top >= 25) & (top >= 2.5 * base))[0]
+    if len(hits) < 3:
+        return None
+    t = lambda i: lo + i / 4
+    first = t(hits[0])
+    last = t(hits[int(np.argmax(top[hits]))]) if top[hits].max() >= 2 * np.sort(top[hits])[-2] else t(hits[-1])
+    if last - first < 1.5:
+        return None
+    return [round(first + 0.35, 2), round(last - 0.15, 2)]
 
 
 def prep_game(cfg, src, s, e, n, log=print):
