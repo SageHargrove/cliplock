@@ -28,12 +28,12 @@ DEFAULTS = {
     "ffmpeg": "ffmpeg",
     "ffprobe": "ffprobe",
     "layout": "crop",                 # crop (full screen) | stack (title + gameplay + items)
-    "whisper_model": "small.en",
+    "whisper_model": "large-v3-turbo",
     "whisper_device": "auto",
     "max_words": 3,
-    "whisper_model_long": "large-v3-turbo",   # full games: catches far more of the other voices than small.en
     "long_max_words": 10,
     "players": ["Me"],
+    "game_tail": 60,      # seconds kept after a match ends (post-game stats)
     # captions
     "caption_upper": True,
     "caption_font": "Arial Black",
@@ -512,7 +512,7 @@ def transcribe(cfg, clip, long=False):
         from faster_whisper import WhisperModel
     except ImportError:
         sys.exit("faster-whisper is not installed: pip install -r requirements.txt")
-    model = (cfg.get("whisper_model_long") or cfg["whisper_model"]) if long else cfg["whisper_model"]
+    model = cfg["whisper_model"]
     opts = dict(language="en", word_timestamps=True, vad_filter=True, condition_on_previous_text=False)
     if long:   # quieter voices (teammates in game audio) were being thrown away as silence
         opts["vad_parameters"] = {"threshold": 0.3, "min_silence_duration_ms": 400}
@@ -725,7 +725,7 @@ def scan_games(cfg, src, log=print):
     if cache.exists():
         c = json.loads(cache.read_text())
         if c.get("key") == key:
-            return c["games"]
+            return with_tail(cfg, src, c["games"])
     log(f"looking for games in {src.name}")
     parts, ts = _frames(cfg, src, "keyframes", hud_scores)
     if not parts:
@@ -784,7 +784,20 @@ def scan_games(cfg, src, log=print):
         games.append({"s": round(max(0.0, start - 5), 2), "e": round(min(dur, end + 1), 2)})
     cache.parent.mkdir(parents=True, exist_ok=True)
     cache.write_text(json.dumps({"key": key, "games": games}))
-    return games
+    return with_tail(cfg, src, games)
+
+
+def with_tail(cfg, src, games):
+    """Keep a bit after each match (the post-game stats screen), never running into the next match."""
+    tail = max(0.0, float(cfg.get("game_tail", 60) or 0))
+    if not tail or not games:
+        return games
+    dur = probe(cfg, src)[2]
+    out = []
+    for i, g in enumerate(games):
+        stop = games[i + 1]["s"] - 5 if i + 1 < len(games) else dur
+        out.append({**g, "e": round(max(g["e"], min(g["e"] + tail, stop, dur)), 2)})
+    return out
 
 
 def find_sinners(cfg, src, log=print):
@@ -900,7 +913,8 @@ def sinner_hits(cfg, src, a, b):
 
 
 def prep_game(cfg, src, s, e, n, log=print):
-    """Cut one match out of a recording (stream copy, no re-encode), transcribe it, and suggest skips."""
+    """Cut one match out of a recording (stream copy, no re-encode). Games are raw sources for compilations:
+    no transcription here, a moment gets its captions when its compilation is built."""
     src = Path(src)
     name = f"{slug(src)[:48]}_game{n}"
     out_dir = BASE / "clips" / "games"
@@ -918,9 +932,8 @@ def prep_game(cfg, src, s, e, n, log=print):
     meta.update({"source": str(out.resolve()), "kind": "long", "layout": "wide", "from": str(src), "range": [s, e]})
     meta.setdefault("title", "")
     save_meta(wd, meta)
-    log(f"transcribing game {n} (a full game takes a few minutes)")
-    write_captions(wd, transcribe(cfg, out, long=True))
-    (wd / "suggest.json").write_text(json.dumps(find_sinners(cfg, out, log)))
+    if not (wd / "captions.json").exists():
+        write_captions(wd, [])
     return name
 
 
@@ -987,8 +1000,10 @@ def build_comp(cfg, cid, log=print):
         mwd = Path(cfg["work_dir"]) / m["clip"]
         if not (mwd / "clip.json").exists():
             raise RuntimeError(f"Moment {i} comes from {m['clip']}, which was removed from cliplock.")
-        src = load_meta(mwd)["source"]
+        mmeta = load_meta(mwd)
+        src = mmeta["source"]
         s, e = float(m["s"]), float(m["e"])
+        raw = mmeta.get("kind") == "long"   # moments from a full game: transcribed here, just this bit
         has_audio = probe(cfg, src)[3]
         log(f"cutting moment {i} of {len(moments)}")
         part = wd / f"part{i:02d}.mp4"
@@ -1004,7 +1019,10 @@ def build_comp(cfg, cid, log=print):
             lo_, hi_ = max(a_, s), min(b_, e)
             if hi_ > lo_:
                 shops.append([round(lo_ - s + off, 2), round(hi_ - s + off, 2)])
-        for c in read_captions(mwd):
+        if raw:
+            log(f"transcribing moment {i} of {len(moments)}")
+            caps += [{**c, "s": c["s"] + off, "e": c["e"] + off} for c in transcribe(cfg, part)]
+        for c in ([] if raw else read_captions(mwd)):
             if not c.get("on", True) or c["e"] <= s or c["s"] >= e:
                 continue
             c2 = {**c, "s": max(c["s"], s) - s + off, "e": min(c["e"], e) - s + off}
@@ -1320,7 +1338,7 @@ def render(cfg, name, log=print):
     long = meta.get("kind") == "long"
     if long:
         layout = "wide"
-        (wd / "subs.ass").write_text(build_wide_ass(cfg, named_lines(meta, caps) if meta.get("burn") else [], w, h), encoding="utf-8")
+        (wd / "subs.ass").write_text(build_wide_ass(cfg, [], w, h), encoding="utf-8")   # raw game: no captions
     else:
         (wd / "subs.ass").write_text(build_ass(cfg, caps, meta.get("title", ""), length, layout), encoding="utf-8")
 
@@ -1361,7 +1379,7 @@ def render(cfg, name, log=print):
     log(f"rendering {name} ({layout}, {length:.1f}s, {len(ks)} part(s))")
     subprocess.run(cmd, check=True, cwd=wd, **NOWIN)   # cwd so the ass filter gets a plain relative path on Windows
     if long:
-        write_srt(cfg, name)
+        output_path(cfg, name).with_suffix(".srt").unlink(missing_ok=True)
     meta["rendered"] = stamp(wd, cfg)
     save_meta(wd, meta)
     return out

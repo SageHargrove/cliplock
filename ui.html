@@ -239,7 +239,7 @@
 <header>
   <h1>clip<span>lock</span> <small id="ver" style="font-size:11px;color:var(--dim);font-weight:400"></small></h1>
   <button class="primary" id="scanBtn">Pick clips</button>
-  <button id="gameBtn" title="Pull a full match out of a stream recording for YouTube">Pick game</button>
+  <button id="gameBtn" title="Pull a full match out of a stream recording, to clip moments from it for compilations">Pick game</button>
   <button id="compBtn" title="Stitch moments from your clips and games into one short">Compilations</button>
   <input id="importPath" placeholder="or paste a video/folder path" style="width:240px">
   <button id="importBtn">Add</button>
@@ -290,7 +290,7 @@
 
 <dialog id="gamePicker" style="width:min(1250px, 97vw)">
   <h2 style="margin:0 0 4px">Pick a game</h2>
-  <div class="dim" style="margin-bottom:10px">Pick a stream recording, and cliplock finds the matches in it. Click a game to watch it, tick the ones worth uploading, then add them. Each one gets cut out, transcribed, and checked for Sinner's Sacrifice time to suggest as skips.</div>
+  <div class="dim" style="margin-bottom:10px">Pick a stream recording, and cliplock finds the matches in it. Click a game to watch it, tick the ones you want to clip from, then add them. Each one gets cut out as its own file (in clips/games), ready for ✂ Clip this.</div>
   <div class="pickwrap">
     <div class="picklist" id="recList" style="flex:0 0 32%; grid-template-columns:1fr"></div>
     <div class="picklist" id="gameList" style="flex:1 1 34%; grid-template-columns:1fr"></div>
@@ -324,15 +324,14 @@
   <div class="dim" style="margin-bottom:10px">How a short looks (captions, title, badge, layout) is in the Style card next to each clip.</div>
   <div class="row"><label>Clip folder</label><input class="grow" id="sInbox" placeholder="C:/Users/you/Videos/Statlocker/clips"></div>
   <div class="row"><label>Recordings</label><input class="grow" id="sRec" placeholder="where OBS saves full recordings (empty = the clip folder)"></div>
+  <div class="row"><label>After a game</label><input type="number" id="sTail" min="0" max="600" step="5"><span class="dim">seconds kept after the match ends, for the post-game stats</span></div>
   <div class="row"><label>New clips</label>
     <select id="sLayout"><option value="crop">Full screen (crop)</option><option value="stack">Stack (title + gameplay + items)</option></select>
     <span class="dim">default layout</span></div>
   <div class="row"><label>Whisper</label><select id="sModel"><option>base.en</option><option>small.en</option><option>medium.en</option><option>large-v3-turbo</option></select>
-    <span class="dim">shorts</span>
+    <span class="dim">large-v3-turbo is the most accurate; small.en is faster</span>
     <label class="dim" style="width:auto;margin-left:10px">words per caption</label><input type="number" id="sWords" min="1" max="6"></div>
-  <div class="row"><label>Full games</label><select id="sModelL"><option>small.en</option><option>medium.en</option><option>distil-large-v3</option><option>large-v3-turbo</option><option>large-v3</option></select>
-    <span class="dim">bigger = catches more voices, slower</span>
-    <label class="dim" style="width:auto;margin-left:10px">max words per line</label><input type="number" id="sWordsL" min="3" max="20"></div>
+
 
   <h4>Screen regions (advanced)</h4>
   <div class="row"><label>Items box</label>
@@ -450,10 +449,10 @@ function renderList(){
   if(!list.length){ l.innerHTML = wHtml + `<div class="dim" style="padding:6px">${listFilter === 'fav' ? 'No favorites yet. Tick clips and hit ★ Favorite.' : 'Everything is rendered.'}</div>`; return; }
   l.innerHTML = wHtml;
   for(const c of list){
-    const [cls, label] = S.busy.includes(c.name) ? ['busy','working...'] : c.up_to_date ? ['ok','rendered'] : c.has_output ? ['old','edited since render'] : ['','ready to edit'];
+    const [cls, label] = S.busy.includes(c.name) ? ['busy','working...'] : c.long ? ['','game'] : c.up_to_date ? ['ok','rendered'] : c.has_output ? ['old','edited since render'] : ['','ready to edit'];
     const el = document.createElement('div'); el.className = 'clip' + (cur && cur.name===c.name ? ' sel' : '') + (listSel.has(c.name) ? ' picked' : '');
     el.innerHTML = `<input type="checkbox" class="ck" ${listSel.has(c.name) ? 'checked' : ''} title="Select">
-      <div class="n">${c.fav ? '<span class="star">★</span>' : ''}${c.long ? '<span class="dim" title="full game for YouTube">▭ </span>' : ''}${c.comp ? '<span class="dim" title="compilation">⧉ </span>' : ''}${esc(c.label || c.name)}</div>${c.label ? `<div class="sub">${esc(c.name)}</div>` : ''}<span class="badge ${cls}">${label}</span>`;
+      <div class="n">${c.fav ? '<span class="star">★</span>' : ''}${c.long ? '<span class="dim" title="full game (source for compilations)">▭ </span>' : ''}${c.comp ? '<span class="dim" title="compilation">⧉ </span>' : ''}${esc(c.label || c.name)}</div>${c.label ? `<div class="sub">${esc(c.name)}</div>` : ''}<span class="badge ${cls}">${label}</span>`;
     el.querySelector('.ck').onclick = e => { e.stopPropagation(); e.target.checked ? listSel.add(c.name) : listSel.delete(c.name); renderListHead(); el.classList.toggle('picked', e.target.checked); };
     el.onclick = () => openClip(c.name);
     l.appendChild(el);
@@ -563,11 +562,7 @@ function renderMain(){
         <div class="row"><label>Layout</label><select id="layout"><option value="crop">Full screen (crop)</option><option value="stack">Stack (title + gameplay + items)</option></select>
           <label style="width:auto;margin-left:8px"><input type="checkbox" id="norm"> Even out loudness</label>
           <label style="width:auto;margin-left:8px" id="spkWrap" title="Gun / spirit / health spikes beside the items (stack layout, keep icon shape). Set automatically by when the clip was recorded."><input type="checkbox" id="spkOn"> Spikes panel</label></div>
-        <div class="row" id="longRow" style="display:none"><label>YouTube</label>
-          <label style="width:auto"><input type="checkbox" id="burn"> Burn captions into the video</label>
-          <label style="width:auto" title="Put the speaker's name in front of a line when the speaker changes"><input type="checkbox" id="srtNames"> Names in subtitles</label>
-          <button id="srtBtn" title="Write the .srt subtitle file for your current cuts and captions">Export .srt</button>
-          <span class="dim">Render makes the video and the .srt. Upload the .srt in YouTube Studio under Subtitles.</span></div>
+        <div class="row" id="longRow" style="display:none"><span class="dim">Full game. Trim it with the timeline (Q / W cut left / right of the playhead, Ctrl+B splits) and render a clean copy for YouTube, or press ✂ Clip this (C) to send a moment to a compilation, which gets captions when it's built. The untouched game file is in clips/games.</span></div>
         <div class="row" id="compRow" style="display:none"><span class="dim" id="compInfo"></span><button id="compEdit">Edit moments</button></div>
         <div class="actions">
           <button class="primary" id="renderBtn">Save + render</button>
@@ -617,7 +612,7 @@ function renderMain(){
           <div class="dim">The HP bar shows on full screen shorts (stack already has the game's own). Drag it with Move things. Shop moments show as orange marks on the timeline. Item and HP box positions are under Settings &gt; Screen regions.</div>
         </div>
       </div>
-      <div class="card"><h3>Captions <span class="dim">times match the player · click a name to change who's talking (Alt+1-9 while typing) · Enter = next line</span></h3>
+      <div class="card" id="capCard"><h3>Captions <span class="dim">times match the player · click a name to change who's talking (Alt+1-9 while typing) · Enter = next line</span></h3>
         <div id="typeBar"><select id="typeWho" title="who you're typing for (Tab switches)"></select>
           <input id="typeIn" placeholder="Type what you hear, Enter to add" title="Enter adds the line, Esc cancels, Alt+← replays 3s, Tab switches who" autocomplete="off" spellcheck="true">
           <label class="dim" style="width:auto"><input type="checkbox" id="typePause" checked> pause while I type</label></div>
@@ -1204,7 +1199,7 @@ function updateStatus(){
 }
 async function save(){
   const body = { title:$('#title').value, layout:$('#layout').value, normalize:$('#norm').checked, segments:segs, captions:caps };
-  if(cur.kind === 'long'){ body.burn = $('#burn').checked; body.srt_names = $('#srtNames').checked; body.suggest = cur.suggest || []; }
+  if(cur.kind === 'long') body.suggest = cur.suggest || [];
   body.speakers = cur.speakers || [];
   const info = await post(`/api/clip/${enc()}`, body);
   Object.assign(cur, info); dirty = false; sortCaps(); renderCaps(); updateStatus(); refresh();
@@ -1227,15 +1222,14 @@ function setupLong(){
   $('#phone').classList.toggle('wide', long);
   $('#longRow').style.display = long ? '' : 'none';
   if(!long) return;
-  const lay = $('#layout'); lay.innerHTML = '<option value="wide">Full game, 16:9 (YouTube)</option>'; lay.value = 'wide'; lay.disabled = true;
+  const lay = $('#layout'); lay.innerHTML = '<option value="wide">Full game</option>'; lay.value = 'wide'; lay.disabled = true;
   $('#title').closest('.row').style.display = 'none';
   $('#moveBtn').style.display = 'none';
   const style = [...document.querySelectorAll('.card h3')].find(h => h.textContent.startsWith('Style')); if(style) style.closest('.card').style.display = 'none';
-  $('#tOut').textContent = 'Rendered video';
-  $('#renderBtn').textContent = 'Save + render video';
-  $('#burn').checked = !!cur.burn; $('#burn').onchange = () => markDirty();
-  $('#srtNames').checked = !!cur.srt_names; $('#srtNames').onchange = () => markDirty();
-  $('#srtBtn').onclick = async () => { await save(); const r = await post(`/api/clip/${enc()}/srt`); toast('Saved ' + r.path.split(/[\\/]/).pop() + ' in the shorts folder'); };
+  cur.suggest = [];   // skip suggestions were for YouTube uploads
+  $('#renderBtn').textContent = 'Save + render game'; $('#tOut').textContent = 'Rendered game';
+  ['#capCard', '#retx'].forEach(q => { if($(q)) $(q).style.display = 'none'; });
+  $('#norm').closest('label').style.display = 'none';
   applyLayout(); renderTimeline();
 }
 // suggested skips (Sinner's Sacrifice): click one to cut it, right-click to dismiss
@@ -1367,7 +1361,7 @@ function setupGamePicker(){
   $('#gamePicker').addEventListener('cancel', () => $('#gameVid').pause());
   $('#gameAdd').onclick = async () => {
     const games = [...gamePicked].map(j => gameItems[j]);
-    try { const r = await post('/api/games/add', {path: recSel.path, games}); toast(`Adding ${r.queued} game(s): cutting, transcribing and looking for skips. A full game takes a few minutes.`); close(); refresh(); }
+    try { const r = await post('/api/games/add', {path: recSel.path, games}); toast(`Adding ${r.queued} game(s). Cutting them out only takes a moment.`); close(); refresh(); }
     catch(e){ toast(e.message); }
   };
 }
@@ -1633,11 +1627,7 @@ function tick(){
     if(i < 0){ cap.innerHTML = moving ? 'CAPTIONS GO HERE' : ''; if(moving) cap.style.color = '#fff'; }
     else {
       const c = caps[i]; let words = c.t.trim().split(/\s+/).filter(Boolean);
-      if(cur.kind === 'long'){ cap.style.color = '#fff';
-        const names = $('#srtNames').checked, lines = caps.filter(x => x.on !== false && t >= x.s && t < x.e).slice(0, 3).map(x => {
-          const k = caps.indexOf(x), prev = caps.slice(0, k).reverse().find(y => y.on !== false);
-          return (names && (!prev || (prev.spk || 0) !== (x.spk || 0)) ? spkName(x.spk || 0) + ': ' : '') + x.t.trim(); });
-        cap.innerHTML = lines.map(esc).join('<br>'); return; }   // plain subtitles, like the .srt   // plain subtitles, like the .srt
+      if(cur.kind === 'long'){ cap.innerHTML = ''; return; }   // full games are raw sources, no captions   // plain subtitles, like the .srt
       if(cfg.caption_upper) words = words.map(w => w.toUpperCase());
       const k = Math.min(words.length - 1, Math.floor((t - c.s) / ((c.e - c.s) / words.length)));
       cap.style.color = spkColor(c.spk || 0);
@@ -1898,7 +1888,7 @@ function setupStyle(){
 // ---------- app settings ----------
 function openSettings(){
   const c = cfg;
-  $('#sInbox').value = c.inbox || ''; $('#sRec').value = c.recordings || ''; $('#sLayout').value = c.layout; $('#sModel').value = c.whisper_model; $('#sWords').value = c.max_words; $('#sModelL').value = c.whisper_model_long || 'large-v3-turbo'; $('#sWordsL').value = c.long_max_words || 10;
+  $('#sInbox').value = c.inbox || ''; $('#sRec').value = c.recordings || ''; $('#sTail').value = c.game_tail ?? 60; $('#sLayout').value = c.layout; $('#sModel').value = c.whisper_model; $('#sWords').value = c.max_words;
   const r = c.items_rect || [0.005, 0.86, 0.27, 0.135]; ['rx','ry','rw','rh'].forEach((id, i) => $('#'+id).value = r[i]);
   const hr = c.hp_rect || [0.2083, 0.6157, 0.1042, 0.2639]; ['hx','hy','hw','hh'].forEach((id, i) => $('#'+id).value = hr[i]);
   $('#hsz').value = c.hp_height || 360; $('#shopDy').value = c.shop_items_dy ?? -0.036; const sb = (c.shop_bands || [[0, 0.8704, -0.0454]]).filter(b => b[2] != null); $('#shopB0').value = sb[0]?.[2] ?? 0; $('#shopB1').value = c.spikes_shop_dy ?? -0.0278;
@@ -1916,7 +1906,7 @@ $('#previewBox').onclick = () => {
   const img = $('#gridImg'); img.style.display = 'block'; img.src = `/api/frame/${enc()}?t=${t.toFixed(2)}&rect=${encodeURIComponent(JSON.stringify(rect()))}&hp=${encodeURIComponent(JSON.stringify(hpRect()))}&v=${Date.now()}`;
 };
 $('#sSave').onclick = async () => {
-  const body = { inbox:$('#sInbox').value.trim().replace(/^"|"$/g, ''), recordings:$('#sRec').value.trim().replace(/^"|"$/g, ''), layout:$('#sLayout').value, whisper_model:$('#sModel').value, whisper_model_long:$('#sModelL').value, long_max_words:+$('#sWordsL').value || 10,
+  const body = { inbox:$('#sInbox').value.trim().replace(/^"|"$/g, ''), recordings:$('#sRec').value.trim().replace(/^"|"$/g, ''), game_tail:Math.max(0, +$('#sTail').value || 0), layout:$('#sLayout').value, whisper_model:$('#sModel').value,
     max_words:+$('#sWords').value, items_rect:rect(), hp_rect:hpRect(), hp_height:+$('#hsz').value, shop_items_dy:+$('#shopDy').value, shop_bands:(cfg.shop_bands || [[0, 0.8704, -0.0454]]).map((b, i) => i === 0 ? [b[0], b[1], +$('#shopB0').value] : b), spikes_shop_dy:+$('#shopB1').value,
     spikes_rect:(r => r[2] > 0 && r[3] > 0 ? r : [])(['px','py','pw','ph2'].map(id => +$('#'+id).value)) };
   try { cfg = await post('/api/config', body); toast('Settings saved'); $('#settings').close(); await refreshGeometry(); refresh(); }
