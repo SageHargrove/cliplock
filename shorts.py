@@ -78,6 +78,8 @@ DEFAULTS = {
     # stat-spikes HUD mod): spikes up 30 px, souls row up 50, item rows up 40. Bands: [top, bottom, shift] as screen-height
     # fractions in the normal view; anything in the items box below the bands uses shop_items_dy.
     "shop_bands": [[0.0, 0.8704, -0.0454]],   # souls row (the item rows below it use shop_items_dy)
+    # clips from before the spikes mod: souls text moves 32 px, the level circle beside it 50 (4th value = right edge)
+    "shop_bands_old": [[0.0, 0.8667, -0.0296], [0.8148, 0.8667, -0.0463, 0.0458]],
     # (None = a thin gap between rows where both neighbours are taken in the shop view; it repeats a clean row just above)
     "shop_items_dy": -0.0370,
 }
@@ -341,6 +343,30 @@ def detect_shop(cfg, src, fps=4):
 def read_shop(wd):
     p = Path(wd) / "shop.json"
     return json.loads(p.read_text()) if p.exists() else None
+
+
+def has_spikes_hud(cfg, wd, src):
+    """Whether this clip was recorded with the stat-spikes HUD mod (spikes visible during normal play). Older clips
+    only show spikes inside the shop, which isn't wanted, so they get no spikes panel. Cached in hud.json."""
+    f = Path(wd) / "hud.json"
+    if f.exists():
+        try:
+            return bool(json.loads(f.read_text()).get("spikes"))
+        except ValueError:
+            pass
+    found = False
+    try:
+        import base64
+        import numpy as np
+        x, y, w, h = SPIKE_REGION
+        (norm,) = _gray_strips(cfg, src, [(x, y, w, h)], (135, 28), 1)
+        if len(norm):
+            st = np.frombuffer(base64.b64decode(SPIKE_TPL), np.uint8).reshape(28, 135).astype(np.float32)
+            found = bool((_ncc(norm, st) > 0.8).mean() >= 0.15)
+    except Exception:
+        found = False
+    f.write_text(json.dumps({"spikes": found}))
+    return found
 
 
 def ensure_shop(cfg, wd, src):
@@ -918,13 +944,14 @@ def stable_moments(moments):
 
 # ---------- video ----------
 
-def stack_geometry(cfg, w, h):
+def stack_geometry(cfg, w, h, spikes=True):
     """Pixel layout of the stack template, shared with the app's live preview."""
     gy, gh = cfg["game_panel_y"], cfg["game_panel_h"]
     rect = cfg.get("items_rect")
     if not rect:
         gh = min(1920 - gy - 120, gh + 250)
-    geo = {"gy": gy, "gh": gh, "cw": min(w, int(h * 1080 / gh)) // 2 * 2, "items": None}
+    geo = {"gy": gy, "gh": gh, "cw": min(w, int(h * 1080 / gh)) // 2 * 2, "items": None, "spikes_hud": bool(spikes),
+           "shop_bands": cfg.get("shop_bands") if spikes else cfg.get("shop_bands_old")}
     if rect:
         rx, ry, rw, rh = rect
         iw_, ih_ = w * rw, h * rh
@@ -933,7 +960,7 @@ def stack_geometry(cfg, w, h):
             iy = gy + gh
             geo["items"] = {"x": 0, "y": iy, "w": 1080, "h": (1920 - iy) // 2 * 2, "src": src}
         else:
-            sr = cfg.get("spikes_rect") or []
+            sr = (cfg.get("spikes_rect") or []) if spikes else []
             sw_, sh_ = (w * sr[2], h * sr[3]) if len(sr) == 4 else (0, 0)
             gap = 24 if sw_ else 0
             # one shared scale so spikes and items keep their in-game size relative to each other
@@ -1039,7 +1066,7 @@ def hp_geometry(cfg, layout, w, h):
     return {"x": x, "y": y, "w": ow, "h": oh, "src": src}
 
 
-def layout_graph(cfg, layout, w, h, inp, shop=()):
+def layout_graph(cfg, layout, w, h, inp, shop=(), spikes=True):
     """shop: output-time (start, end) pairs where the shop is open: HP bar hidden, items read from higher up."""
     hp = hp_geometry(cfg, layout, w, h)
     in_shop = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in shop)
@@ -1053,7 +1080,7 @@ def layout_graph(cfg, layout, w, h, inp, shop=()):
             return [f"[{inp}]crop=ih*9/16:ih,scale=1080:1920,setsar=1[pre]"]
         return [f"[{inp}]split=2[lb][lh]", "[lb]crop=ih*9/16:ih,scale=1080:1920,setsar=1[base]"] + hp_chain + \
                [f"[base][hpv]overlay={hp['x']}:{hp['y']}{hp_on}[o]", "[o]null[pre]"]
-    geo = stack_geometry(cfg, w, h)
+    geo = stack_geometry(cfg, w, h, spikes)
     shop_items = bool(in_shop and geo["items"])
     sp = geo.get("spikes")
     g = [f"[{inp}]split={3 + bool(hp) + shop_items + bool(sp)}[la][lb][lc]{'[lh]' if hp else ''}"
@@ -1077,22 +1104,24 @@ def layout_graph(cfg, layout, w, h, inp, shop=()):
             di = int(round(h * cfg.get("shop_items_dy", -0.037)))
             bands = []
             prev = di
-            for y0, y1, dy in cfg.get("shop_bands") or []:
+            for band in geo["shop_bands"] or []:
+                y0, y1, dy = band[:3]
                 a_, b_ = max(sy, int(h * y0)), min(sy + sh, int(h * y1))
                 d = None if dy is None else int(round(h * dy))
+                bw = sw if len(band) < 4 else max(2, min(sw, int(w * band[3]) - sx)) // 2 * 2
                 if b_ - a_ >= 2:
-                    bands.append((a_, b_ - a_, d, prev))
+                    bands.append((a_, b_ - a_, d, prev, bw))
                 if d is not None:
                     prev = d
             # base: the whole box at the item-row shift, then each band pasted on at its own shift (4:4:4 keeps odd sizes exact)
             g.append(f"[ls]format=yuv444p,split={len(bands) + 1}" + "".join(f"[lsb{k}]" for k in range(len(bands) + 1)))
             g.append(f"[lsb0]crop={sw}:{sh}:{sx}:{max(0, min(h - sh, sy + di))}[sb0]")
             last_s = "sb0"
-            for k, (by, bh, dy, pdy) in enumerate(bands, 1):
+            for k, (by, bh, dy, pdy, bw) in enumerate(bands, 1):
                 if dy is None:      # stretch the row just above to fill the gap
-                    g.append(f"[lsb{k}]crop={sw}:1:{sx}:{max(0, min(h - 1, by - 5 + pdy))},scale={sw}:{bh}[bd{k}]")
+                    g.append(f"[lsb{k}]crop={bw}:1:{sx}:{max(0, min(h - 1, by - 5 + pdy))},scale={bw}:{bh}[bd{k}]")
                 else:
-                    g.append(f"[lsb{k}]crop={sw}:{bh}:{sx}:{max(0, min(h - bh, by + dy))}[bd{k}]")
+                    g.append(f"[lsb{k}]crop={bw}:{bh}:{sx}:{max(0, min(h - bh, by + dy))}[bd{k}]")
                 g.append(f"[{last_s}][bd{k}]overlay=0:{by - sy}[sb{k}]")
                 last_s = f"sb{k}"
             g.append(f"[{last_s}]scale={it['w']}:{it['h']},setsar=1[its]")
@@ -1195,7 +1224,7 @@ def render(cfg, name, log=print):
         bg = None
     else:
         shop = remap_ranges(ensure_shop(cfg, wd, src), ks)
-        g += layout_graph(cfg, layout, w, h, "vc", shop)
+        g += layout_graph(cfg, layout, w, h, "vc", shop, spikes=has_spikes_hud(cfg, wd, src))
         bg = brand_geometry(cfg, layout, meta.get("title", ""))
     if bg and bg["logo"]:
         lg = bg["logo"]

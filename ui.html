@@ -770,17 +770,19 @@ function applyLayout(){
       iv.dataset.top = -sy*zy; iv.dataset.shopTop = -(sy + di)*zy;
       // a band with no shift (null) is a thin gap between rows: it repeats the row just above it, like the renderer
       const bands = []; let prevDy = di;
-      for(const [y0, y1, dy] of (cfg.shop_bands || [[0, 0.8704, -0.0454]])){
+      for(const band of (g.shop_bands || cfg.shop_bands || [[0, 0.8704, -0.0454]])){
+        const [y0, y1, dy] = band;
         const a = Math.max(sy, Math.floor(H0 * y0)), b = Math.min(sy + sh, Math.floor(H0 * y1));
         const d = dy == null ? null : Math.round(H0 * dy);
-        if(b - a >= 2) bands.push([a, b - a, d, prevDy]);
+        const bw = band.length > 3 ? Math.max(2, Math.min(sw, Math.floor(cur.width * band[3]) - sx)) : sw;
+        if(b - a >= 2) bands.push([a, b - a, d, prevDy, bw]);
         if(d != null) prevDy = d;
       }
       ['#items2', '#items3', '#items4'].forEach((q, n) => {
         const el = $(q), v2 = el.querySelector('video'), bd = bands[n];
         if(!bd){ el.style.height = '0px'; return; }
-        const [by, bh, dy, pdy] = bd;
-        Object.assign(el.style, {top:((by - sy)*zy)+'px', height:(bh*zy)+'px', width:'100%'});
+        const [by, bh, dy, pdy, bw] = bd;
+        Object.assign(el.style, {top:((by - sy)*zy)+'px', height:(bh*zy)+'px', width:(bw*zx)+'px', right:'auto'});
         if(dy == null){ const row = by - 5 + pdy, k2 = bh * zy;   // stretch one source row to the band's height
           Object.assign(v2.style, {width:(cur.width*zx)+'px', height:(cur.height*k2)+'px', left:(-sx*zx)+'px', top:(-row*k2)+'px'}); }
         else Object.assign(v2.style, {width:(cur.width*zx)+'px', height:(cur.height*zy)+'px', left:(-sx*zx)+'px', top:(-(by + dy)*zy)+'px'});
