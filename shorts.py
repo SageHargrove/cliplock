@@ -683,7 +683,7 @@ def scan_games(cfg, src, log=print):
     src = Path(src)
     st = src.stat()
     cache = Path(cfg["work_dir"]) / "_scans" / f"{slug(src)}.json"
-    key = [st.st_size, int(st.st_mtime), 3]     # bump the last number when the detection changes
+    key = [st.st_size, int(st.st_mtime), 4]     # bump the last number when the detection changes
     if cache.exists():
         c = json.loads(cache.read_text())
         if c.get("key") == key:
@@ -739,7 +739,11 @@ def scan_games(cfg, src, log=print):
                 if start - ts[run[-1]] > 30 or play - ts[run[0]] > 55:
                     break
                 start = float(ts[run[0]])
-        games.append({"s": round(max(0.0, start - 5), 2), "e": round(min(dur, b + 1), 2)})
+        # End: the last keyframe with the hero bar at full strength. Afterwards the hideout shows a faint hero bar
+        # (score under 2) that would otherwise keep the game running for minutes.
+        strong = [k for k in idx if s[k] >= 2.5]
+        end = float(ts[strong[-1]]) if strong else b
+        games.append({"s": round(max(0.0, start - 5), 2), "e": round(min(dur, end + 1), 2)})
     cache.parent.mkdir(parents=True, exist_ok=True)
     cache.write_text(json.dumps({"key": key, "games": games}))
     return games
