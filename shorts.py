@@ -11,8 +11,10 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -29,6 +31,9 @@ DEFAULTS = {
     "whisper_model": "small.en",
     "whisper_device": "auto",
     "max_words": 3,
+    "whisper_model_long": "large-v3-turbo",   # full games: catches far more of the other voices than small.en
+    "long_max_words": 10,
+    "players": ["Me"],
     # captions
     "caption_upper": True,
     "caption_font": "Arial Black",
@@ -493,34 +498,67 @@ def write_captions(wd, caps):
     Path(wd, "captions.srt").write_text(srt, encoding="utf-8")   # handy copy for other editors
 
 
+def audio_tracks(cfg, path):
+    r = subprocess.run([cfg["ffprobe"], "-v", "error", "-select_streams", "a", "-show_entries", "stream=index",
+                        "-of", "csv=p=0", str(path)], capture_output=True, text=True, **NOWIN)
+    return len([x for x in r.stdout.split() if x.strip()])
+
+
 def transcribe(cfg, clip, long=False):
+    """Captions for a clip. With OBS multi-track audio (track 1 = everything, track 2 = your mic, track 3+ = game /
+    voice chat), each voice track is transcribed on its own: your voice no longer drowns out teammates, and every
+    line already knows who said it (track 2 = speaker 1, the rest = speaker 2)."""
     try:
         from faster_whisper import WhisperModel
     except ImportError:
         sys.exit("faster-whisper is not installed: pip install -r requirements.txt")
+    model = (cfg.get("whisper_model_long") or cfg["whisper_model"]) if long else cfg["whisper_model"]
+    opts = dict(language="en", word_timestamps=True, vad_filter=True, condition_on_previous_text=False)
+    if long:   # quieter voices (teammates in game audio) were being thrown away as silence
+        opts["vad_parameters"] = {"threshold": 0.3, "min_silence_duration_ms": 400}
 
-    def run(device):
-        key = (cfg["whisper_model"], device)
+    def run(device, path):
+        key = (model, device)
         if key not in _MODEL:
-            _MODEL[key] = WhisperModel(cfg["whisper_model"], device=device,
-                                       compute_type="float16" if device == "cuda" else "int8")
-        segs, _ = _MODEL[key].transcribe(str(clip), language="en", word_timestamps=True, vad_filter=True,
-                                         condition_on_previous_text=False)
+            repo = {"large-v3-turbo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo"}.get(model, model)  # works on any faster-whisper
+            _MODEL[key] = WhisperModel(repo, device=device, compute_type="float16" if device == "cuda" else "int8")
+        segs, _ = _MODEL[key].transcribe(str(path), **opts)
         return list(segs)
 
-    dev = cfg["whisper_device"]
-    if dev == "auto":
-        try:
-            segs = run("cuda")
-        except Exception:  # no NVIDIA GPU or CUDA libs missing: CPU is slower but fine for short clips
-            _MODEL.pop((cfg["whisper_model"], "cuda"), None)
-            segs = run("cpu")
+    def words_of(path):
+        dev = cfg["whisper_device"]
+        if dev == "auto":
+            try:
+                segs = run("cuda", path)
+            except Exception:  # no NVIDIA GPU or CUDA libs missing: CPU is slower but fine
+                _MODEL.pop((model, "cuda"), None)
+                segs = run("cpu", path)
+        else:
+            segs = run(dev, path)
+        return [(w.start, w.end, w.word.strip()) for s in segs for w in (s.words or []) if w.word.strip()]
+
+    n = audio_tracks(cfg, clip)
+    if n < 2:
+        tracks = [(clip, 0)]
     else:
-        segs = run(dev)
-    words = [(w.start, w.end, w.word.strip()) for s in segs for w in (s.words or []) if w.word.strip()]
-    if long:   # YouTube subtitles: sentence-sized lines instead of punchy 2-3 word shorts captions
-        return chunk_words(words, 14, gap=0.8, max_chars=80, split_on=r"[.!?]$")
-    return chunk_words(words, cfg["max_words"])
+        tmp = Path(tempfile.mkdtemp(prefix="cliplock_"))
+        tracks = []
+        for k in range(1, n):
+            wav = tmp / f"track{k + 1}.wav"
+            subprocess.run([cfg["ffmpeg"], "-y", "-v", "error", "-i", str(clip), "-map", f"0:a:{k}", "-ac", "1",
+                            "-ar", "16000", str(wav)], check=True, **NOWIN)
+            tracks.append((wav, 0 if k == 1 else 1))
+    caps = []
+    for path, spk in tracks:
+        words = words_of(path)
+        if long:   # YouTube subtitles: sentence-sized lines instead of punchy 2-3 word shorts captions
+            cs = chunk_words(words, int(cfg.get("long_max_words") or 10), gap=0.8, max_chars=80, split_on=r"[.!?]$")
+        else:
+            cs = chunk_words(words, cfg["max_words"])
+        caps += [{**c, "spk": spk} for c in cs]
+    if n >= 2:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return sorted(caps, key=lambda c: c["s"])
 
 
 def chunk_words(words, max_words, gap=0.4, max_chars=18, split_on=r"[.!?,]$"):
@@ -873,7 +911,7 @@ def prep_game(cfg, src, s, e, n, log=print):
     if not out.exists():
         log(f"cutting game {n} out of {src.name}")
         subprocess.run([cfg["ffmpeg"], "-y", "-v", "error", "-ss", f"{s:.3f}", "-i", str(src), "-t", f"{e - s:.3f}",
-                        "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", "-avoid_negative_ts", "make_zero", str(out)],
+                        "-map", "0:v:0", "-map", "0:a?", "-c", "copy", "-avoid_negative_ts", "make_zero", str(out)],
                        check=True, **NOWIN)
     (wd / "shop2.json").write_text("[]")
     meta = load_meta(wd) if (wd / "clip.json").exists() else {}
@@ -1228,6 +1266,19 @@ def srt_time(t):
     return f"{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d},{ms % 1000:03d}"
 
 
+def named_lines(meta, caps):
+    """With "names in subtitles" on, put "Name: " in front of a line whenever the speaker changes."""
+    if not meta.get("srt_names"):
+        return caps
+    names, out, last = meta.get("speakers") or [], [], None
+    for c in caps:
+        k = int(c.get("spk", 0))
+        nm = names[k] if k < len(names) and names[k] else f"Speaker {k + 1}"
+        out.append({**c, "t": f"{nm}: {c['t'].strip()}"} if k != last else c)
+        last = k
+    return out
+
+
 def write_srt(cfg, name):
     """YouTube subtitle file for the edited video: captions that are switched on, timed to the cut video."""
     wd = Path(cfg["work_dir"]) / name
@@ -1235,6 +1286,7 @@ def write_srt(cfg, name):
     dur = probe(cfg, meta["source"])[2]
     caps = remap_captions([c for c in read_captions(wd) if c.get("on", True) and c["t"].strip()],
                           kept(segments_of(meta, dur)))
+    caps = named_lines(meta, caps)
     lines = []
     for i, c in enumerate(caps, 1):
         lines += [str(i), f"{srt_time(c['s'])} --> {srt_time(c['e'])}", c["t"].strip(), ""]
@@ -1268,7 +1320,7 @@ def render(cfg, name, log=print):
     long = meta.get("kind") == "long"
     if long:
         layout = "wide"
-        (wd / "subs.ass").write_text(build_wide_ass(cfg, caps if meta.get("burn") else [], w, h), encoding="utf-8")
+        (wd / "subs.ass").write_text(build_wide_ass(cfg, named_lines(meta, caps) if meta.get("burn") else [], w, h), encoding="utf-8")
     else:
         (wd / "subs.ass").write_text(build_ass(cfg, caps, meta.get("title", ""), length, layout), encoding="utf-8")
 
@@ -1276,7 +1328,7 @@ def render(cfg, name, log=print):
     for i, k in enumerate(ks):
         g.append(f"[0:v]trim=start={k['s']:.3f}:end={k['e']:.3f},setpts=PTS-STARTPTS[v{i}]")
         if has_audio:
-            g.append(f"[0:a]atrim=start={k['s']:.3f}:end={k['e']:.3f},asetpts=PTS-STARTPTS,"
+            g.append(f"[0:a:0]atrim=start={k['s']:.3f}:end={k['e']:.3f},asetpts=PTS-STARTPTS,"
                      f"volume={float(k.get('vol', 1.0)):.3f}[a{i}]")
     if has_audio:
         g.append("".join(f"[v{i}][a{i}]" for i in range(len(ks))) + f"concat=n={len(ks)}:v=1:a=1[vc][ac0]")

@@ -185,8 +185,25 @@
   .spane.on { display:block; }
   .hint { background:#2a2414; border:1px solid #5a4720; color:#f0d89a; border-radius:8px; padding:8px 10px; font-size:12.5px; margin-bottom:8px; }
   /* captions */
-  .caps { max-height:38vh; overflow:auto; display:flex; flex-direction:column; gap:3px; }
-  .crow { display:grid; grid-template-columns:22px 26px 58px 58px 26px 1fr 26px; gap:5px; align-items:center; padding:2px 3px; border-radius:6px; }
+  .caps { max-height:52vh; overflow-y:auto; overflow-x:hidden; display:flex; flex-direction:column; gap:3px; position:relative; }
+  .crow { display:grid; grid-template-columns:20px 24px 72px 72px minmax(0,1fr) 24px; gap:4px; align-items:center; padding:3px 3px 5px; border-radius:6px; border-bottom:1px solid #ffffff0d; }
+  .crow .who { justify-self:start; }
+  .crow textarea { grid-column:2 / -1; grid-row:2; }
+  .crow > button:last-child { grid-column:6; grid-row:1; }
+  .crow > * { min-width:0; }
+  .crow textarea { width:100%; box-sizing:border-box; resize:none; overflow:hidden; font:inherit; font-size:13px; line-height:1.35; padding:4px 6px; min-height:28px;
+    background:var(--bg2, #1b1d21); color:var(--text); border:1px solid var(--line); border-radius:6px; }
+  .crow.off textarea { text-decoration:line-through; color:var(--dim); }
+  .who { max-width:92px; height:26px; padding:0 8px !important; border-radius:13px; font-size:12px !important; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+    display:inline-flex; align-items:center; gap:5px; background:#2b2e34; color:var(--text); border:1px solid var(--line); }
+  .who i { width:9px; height:9px; border-radius:50%; flex:none; }
+  #whoMenu { position:fixed; z-index:30; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:5px; display:flex; flex-direction:column; gap:3px; min-width:170px; box-shadow:0 6px 20px #0008; }
+  #whoMenu button { text-align:left; padding:4px 8px; font-size:13px; }
+  #whoMenu button.on { border-color:var(--acc); color:var(--acc); }
+  #whoMenu input { padding:4px 6px; font-size:13px; }
+  #typeBar { display:none; gap:6px; align-items:center; margin-bottom:8px; flex-wrap:wrap; }
+  #typeBar.on { display:flex; }
+  #typeIn { flex:1; min-width:200px; font-size:14px; padding:7px 9px; }
   .crow.on { background:#2a2414; }
   .crow.cut { opacity:.4; }
   .crow.off input:not([type=checkbox]) { text-decoration:line-through; color:var(--dim); }
@@ -310,9 +327,12 @@
   <div class="row"><label>New clips</label>
     <select id="sLayout"><option value="crop">Full screen (crop)</option><option value="stack">Stack (title + gameplay + items)</option></select>
     <span class="dim">default layout</span></div>
-  <div class="row"><label>Whisper</label><select id="sModel"><option>base.en</option><option>small.en</option><option>medium.en</option></select>
-    <span class="dim">bigger = more accurate, slower</span>
+  <div class="row"><label>Whisper</label><select id="sModel"><option>base.en</option><option>small.en</option><option>medium.en</option><option>large-v3-turbo</option></select>
+    <span class="dim">shorts</span>
     <label class="dim" style="width:auto;margin-left:10px">words per caption</label><input type="number" id="sWords" min="1" max="6"></div>
+  <div class="row"><label>Full games</label><select id="sModelL"><option>small.en</option><option>medium.en</option><option>distil-large-v3</option><option>large-v3-turbo</option><option>large-v3</option></select>
+    <span class="dim">bigger = catches more voices, slower</span>
+    <label class="dim" style="width:auto;margin-left:10px">max words per line</label><input type="number" id="sWordsL" min="3" max="20"></div>
 
   <h4>Screen regions (advanced)</h4>
   <div class="row"><label>Items box</label>
@@ -545,6 +565,7 @@ function renderMain(){
           <label style="width:auto;margin-left:8px" id="spkWrap" title="Gun / spirit / health spikes beside the items (stack layout, keep icon shape). Set automatically by when the clip was recorded."><input type="checkbox" id="spkOn"> Spikes panel</label></div>
         <div class="row" id="longRow" style="display:none"><label>YouTube</label>
           <label style="width:auto"><input type="checkbox" id="burn"> Burn captions into the video</label>
+          <label style="width:auto" title="Put the speaker's name in front of a line when the speaker changes"><input type="checkbox" id="srtNames"> Names in subtitles</label>
           <button id="srtBtn" title="Write the .srt subtitle file for your current cuts and captions">Export .srt</button>
           <span class="dim">Render makes the video and the .srt. Upload the .srt in YouTube Studio under Subtitles.</span></div>
         <div class="row" id="compRow" style="display:none"><span class="dim" id="compInfo"></span><button id="compEdit">Edit moments</button></div>
@@ -596,9 +617,13 @@ function renderMain(){
           <div class="dim">The HP bar shows on full screen shorts (stack already has the game's own). Drag it with Move things. Shop moments show as orange marks on the timeline. Item and HP box positions are under Settings &gt; Screen regions.</div>
         </div>
       </div>
-      <div class="card"><h3>Captions <span class="dim">checkbox = show on video · click text to jump there · colored number = who's talking, click / right-click to switch</span></h3>
+      <div class="card"><h3>Captions <span class="dim">times match the player · click a name to change who's talking (Alt+1-9 while typing) · Enter = next line</span></h3>
+        <div id="typeBar"><select id="typeWho" title="who you're typing for (Tab switches)"></select>
+          <input id="typeIn" placeholder="Type what you hear, Enter to add" title="Enter adds the line, Esc cancels, Alt+← replays 3s, Tab switches who" autocomplete="off" spellcheck="true">
+          <label class="dim" style="width:auto"><input type="checkbox" id="typePause" checked> pause while I type</label></div>
         <div class="caps" id="caps"></div>
         <div class="actions" style="margin-top:8px"><button id="addCap">+ Caption here</button><button id="splitCap">Split caption here</button>
+          <button id="typeBtn" title="Play the video and type lines as you hear them; each one is timed for you">⌨ Type along</button>
           <div class="spacer"></div><button id="allOn">All on</button><button id="allOff">All off</button></div>
       </div>
     </div>
@@ -644,7 +669,9 @@ function renderMain(){
   $('#renderBtn').onclick = async () => { await save(); await post(`/api/clip/${enc()}/render`); cur._busy = true; updateStatus(); toast('Rendering... it shows under "Rendered short" when done'); refresh(); };
   $('#retx').onclick = async () => { if(!confirm('Re-transcribe? Your caption edits will be replaced.')) return; await post(`/api/clip/${enc()}/retranscribe`); cur._busy = true; toast('Transcribing...'); refresh(); };
   $('#del').onclick = async () => { const n = cur.name; await api(`/api/clip/${enc()}`, {method:'DELETE'}); cur = null; dirty = false; refresh(); renderMain(); removedToast([n]); };
-  $('#addCap').onclick = () => { const t = v.currentTime; caps.push({s:+t.toFixed(2), e:+(t+0.8).toFixed(2), t:'TEXT', spk:0, on:true}); sortCaps(); markDirty(); renderCaps(); };
+  $('#addCap').onclick = () => { v.pause(); const c = placeCaption(v.currentTime, 1.5, lastSpk); c.t = ''; caps.push(c); sortCaps(); markDirty(); renderCaps(); focusCap(caps.indexOf(c)); };
+  $('#typeBtn').onclick = () => toggleType();
+  bindType();
   $('#splitCap').onclick = splitCaption;
   $('#allOn').onclick = () => { caps.forEach(c => c.on = true); markDirty(); renderCaps(); renderTimeline(); };
   $('#allOff').onclick = () => { caps.forEach(c => c.on = false); markDirty(); renderCaps(); renderTimeline(); };
@@ -1005,27 +1032,35 @@ function segAt(t){ return segs.find(g => t >= g.s && t < g.e) || segs[segs.lengt
 function sortCaps(){ caps.sort((a, b) => a.s - b.s); }
 function renderCaps(){
   const box = $('#caps'); box.innerHTML = '';
+  tick._lastI = undefined;
   if(!caps.length){ box.innerHTML = '<div class="dim">No captions. Add some, or re-transcribe.</div>'; return; }
   const gen = (renderCaps._gen = (renderCaps._gen || 0) + 1);
   // long games have hundreds of lines: draw the first screenful now and the rest in small batches after
   const rowFor = (c, i) => {
     const r = document.createElement('div'); r.className = 'crow'; r.dataset.i = i;
     r.classList.toggle('off', c.on === false);
-    r.innerHTML = `<input type="checkbox" title="show this caption on the video" ${c.on === false ? '' : 'checked'}><button title="play from here">▶</button><input value="${f2(c.s)}" title="start (s)"><input value="${f2(c.e)}" title="end (s)">
-      <button class="spk" title="who's talking: click = next, right-click = previous" style="background:${spkColor(c.spk||0)}">${(c.spk||0)+1}</button>
-      <input value="${esc(c.t)}"><button title="delete">✕</button>`;
+    r.innerHTML = `<input type="checkbox" title="show this caption on the video" ${c.on === false ? '' : 'checked'}><button title="play from here">▶</button><input value="${capClock(c.s)}" title="start (player time, m:ss.xx)"><input value="${capClock(c.e)}" title="end (player time)">
+      <button class="who" title="who's talking: click to pick or name them">${cur.kind === 'long' ? '' : `<i style="background:${spkColor(c.spk||0)}"></i>`}${esc(spkName(c.spk||0))}</button>
+      <textarea rows="1" spellcheck="true" placeholder="type the line">${esc(c.t)}</textarea><button title="delete">✕</button>`;
     const [cb, pb, si, ei, sb, ti, db] = r.children;
     cb.onchange = () => { c.on = cb.checked; r.classList.toggle('off', !c.on); markDirty(); renderTimeline(); };
     pb.onclick = () => { seek(c.s); ensureAudio(); $('#vid').play(); };
-    si.onchange = () => { c.s = +si.value || 0; markDirty(); };
-    ei.onchange = () => { c.e = +ei.value || 0; markDirty(); };
-    const nSpk = (cfg.speaker_colors || ['x']).length;
-    const setSpk = d => { c.spk = ((c.spk||0) + d + nSpk) % nSpk; sb.style.background = spkColor(c.spk); sb.textContent = c.spk + 1; markDirty(); };
-    sb.onclick = () => setSpk(1);
-    sb.oncontextmenu = e => { e.preventDefault(); setSpk(-1); };
-    ti.oninput = () => { c.t = ti.value; markDirty('text' + i); };
+    si.onchange = () => { const t = parseClock(si.value); if(t != null){ c.s = t; if(c.e <= c.s) c.e = +(c.s + 0.8).toFixed(2); markDirty(); } si.value = capClock(c.s); ei.value = capClock(c.e); };
+    ei.onchange = () => { const t = parseClock(ei.value); if(t != null && t > c.s){ c.e = t; markDirty(); } ei.value = capClock(c.e); };
+    sb.onclick = e => { e.stopPropagation(); whoMenu(sb, c.spk || 0, k => { c.spk = k; lastSpk = k; markDirty(); renderCaps(); }); };
+    sb.oncontextmenu = e => { e.preventDefault(); sb.onclick(e); };
+    const fit = () => { ti.style.height = 'auto'; ti.style.height = ti.scrollHeight + 'px'; };
+    requestAnimationFrame(fit);
+    ti.oninput = () => { c.t = ti.value.replace(/\n/g, ' '); fit(); markDirty('text' + i); };
     ti.onfocus = () => { $('#vid').pause(); seek(c.s + 0.01); };
-    db.onclick = () => { caps.splice(i, 1); markDirty(); renderCaps(); renderTimeline(); };
+    ti.onchange = () => { if(splitLong(c)){ markDirty(); renderCaps(); renderTimeline(); } };
+    ti.onkeydown = e => {
+      if(e.altKey && /^[1-9]$/.test(e.key)){ e.preventDefault(); c.spk = +e.key - 1; lastSpk = c.spk; sb.innerHTML = (cur.kind === 'long' ? '' : `<i style="background:${spkColor(c.spk)}"></i>`) + esc(spkName(c.spk)); markDirty(); return; }
+      if(e.key === 'Enter'){ e.preventDefault(); const split = splitLong(c); if(split){ markDirty(); renderCaps(); renderTimeline(); }
+        focusCap(caps.indexOf(c) + split + 1); }
+      if(e.key === 'Escape') ti.blur();
+    };
+    db.onclick = () => { caps.splice(caps.indexOf(c), 1); markDirty(); renderCaps(); renderTimeline(); };
     return r;
   };
   let i = 0;
@@ -1050,6 +1085,116 @@ function splitCaption(){
   markDirty(); renderCaps(); renderTimeline();
 }
 
+// captions show and take times on the player's clock (after cuts), stored as source seconds
+function capClock(t){
+  const g = segs.find(x => t >= x.s && t < x.e) || (segs.length && t >= segs[segs.length - 1].e ? {keep:false} : null); if(g && !g.keep) return 'cut';
+  const x = toShort(t), m = Math.floor(x / 60), sec = x - m * 60;
+  return m + ':' + sec.toFixed(2).padStart(5, '0');
+}
+function parseClock(v){
+  v = String(v).trim(); if(!v || v === 'cut') return null;
+  const p = v.split(':').map(Number); if(p.some(isNaN)) return null;
+  const x = p.reduce((a, n) => a * 60 + n, 0);
+  return +fromShort(Math.max(0, x)).toFixed(2);
+}
+let lastSpk = 0;
+function spkName(k){ const n = (cur.speakers || [])[k]; return n || (k === 0 ? ((cfg.players || [])[0] || 'Me') : 'Speaker ' + (k + 1)); }
+function setSpeakers(list){ cur.speakers = list; markDirty('who'); fillTypeWho(); }
+// pick who's talking: names on this clip, names you've used before, or a new one
+function whoMenu(anchor, curK, done){
+  document.querySelector('#whoMenu')?.remove();
+  const m = document.createElement('div'); m.id = 'whoMenu';
+  const names = []; const nOn = Math.max((cur.speakers || []).length, 1 + Math.max(0, ...caps.map(c => c.spk || 0)));
+  for(let k = 0; k < nOn; k++) names.push(spkName(k));
+  const extra = (cfg.players || []).filter(n => !names.includes(n));
+  m.innerHTML = names.map((n, k) => `<button data-k="${k}" class="${k === curK ? 'on' : ''}">${k + 1}. ${esc(n)}</button>`).join('')
+    + extra.map(n => `<button data-n="${esc(n)}">+ ${esc(n)}</button>`).join('')
+    + `<input placeholder="New name, Enter" maxlength="40"><button data-r="1" class="dim">Rename "${esc(spkName(curK))}"...</button>`;
+  document.body.appendChild(m);
+  const r = anchor.getBoundingClientRect();
+  m.style.left = Math.min(r.left, innerWidth - 190) + 'px'; m.style.top = Math.min(r.bottom + 4, innerHeight - m.offsetHeight - 8) + 'px';
+  const close = () => { m.remove(); document.removeEventListener('pointerdown', out, true); };
+  const out = e => { if(!m.contains(e.target)) close(); };
+  setTimeout(() => document.addEventListener('pointerdown', out, true), 0);
+  const ensure = n => { const list = []; for(let k = 0; k < nOn; k++) list.push(spkName(k));
+    let k = list.indexOf(n); if(k < 0){ list.push(n); k = list.length - 1; } setSpeakers(list); remember(n); return k; };
+  m.querySelectorAll('button[data-k]').forEach(b => b.onclick = () => { close(); done(+b.dataset.k); });
+  m.querySelectorAll('button[data-n]').forEach(b => b.onclick = () => { close(); done(ensure(b.dataset.n)); });
+  const inp = m.querySelector('input');
+  inp.onkeydown = e => { if(e.key === 'Enter' && inp.value.trim()){ const n = inp.value.trim(); close(); done(ensure(n)); } if(e.key === 'Escape') close(); };
+  m.querySelector('button[data-r]').onclick = () => { inp.placeholder = `New name for ${spkName(curK)}, Enter`; inp.focus();
+    inp.onkeydown = e => { if(e.key === 'Enter' && inp.value.trim()){ const list = []; for(let k = 0; k < nOn; k++) list.push(spkName(k)); list[curK] = inp.value.trim();
+      setSpeakers(list); remember(list[curK]); close(); done(curK); } if(e.key === 'Escape') close(); }; };
+  setTimeout(() => inp.focus(), 0);
+}
+function remember(n){ const p = cfg.players || ['Me']; if(p.includes(n)) return; cfg.players = [...p, n].slice(-20); post('/api/config', {players:cfg.players}); }
+// a new caption never starts before the one in front of it ends, and stops where the next one starts
+function placeCaption(t, len, spk, talkOver){
+  sortCaps();
+  const prev = [...caps].reverse().find(c => c.s <= t + 0.001), next = caps.find(c => c.s > t + 0.001);
+  // talkOver: someone else's line can sit on top of a line from a different speaker (both show, like on YouTube)
+  let s = talkOver && prev && (prev.spk || 0) !== (spk || 0) ? t : Math.max(t, prev ? prev.e : 0);
+  let e = s + len; if(next && next.s > s + (talkOver ? 0.8 : 0.25)) e = Math.min(e, next.s);   // no room: overlap rather than a line too short to read
+  return {s:+s.toFixed(2), e:+Math.max(e, s + 0.3).toFixed(2), t:'', spk:spk || 0, on:true};
+}
+function focusCap(i){
+  const go = () => { const r = document.querySelector(`.crow[data-i="${i}"] textarea`); if(!r) return false; r.focus(); r.setSelectionRange(r.value.length, r.value.length);
+    const box = $('#caps'), row = r.closest('.crow'); box.scrollTop = Math.max(0, row.offsetTop - box.clientHeight / 3); return true; };
+  if(!go()) setTimeout(go, 60);
+}
+const wordLimit = () => cur.kind === 'long' ? (+cfg.long_max_words || 10) : 0;
+// too many words: split into even pieces, timed by length. Returns how many extra lines were made.
+function splitLong(c){
+  const lim = wordLimit(), w = c.t.trim().split(/\s+/).filter(Boolean); if(!lim || w.length <= lim) return 0;
+  const n = Math.ceil(w.length / lim), per = Math.ceil(w.length / n), parts = [];
+  for(let k = 0; k < w.length; k += per) parts.push(w.slice(k, k + per).join(' '));
+  const tot = parts.reduce((a, p) => a + p.length, 0), span = c.e - c.s; let t = c.s;
+  const out = parts.map((p, k) => { const e = k === parts.length - 1 ? c.e : t + span * p.length / tot; const o = {...c, s:+t.toFixed(2), e:+e.toFixed(2), t:p}; t = e; return o; });
+  caps.splice(caps.indexOf(c), 1, ...out); Object.assign(c, out[0]); caps[caps.indexOf(out[0])] = c;
+  return out.length - 1;
+}
+
+// ---------- type along: watch, type, Enter. Each line is timed from when you started typing ----------
+let typeT0 = null, typePaused = false, typeLive = false;
+function fillTypeWho(){
+  const sel = $('#typeWho'); if(!sel) return; const was = +sel.value || lastSpk;
+  const n = Math.max((cur.speakers || []).length, 1 + Math.max(0, ...caps.map(c => c.spk || 0)));
+  sel.innerHTML = Array.from({length:n}, (_, k) => `<option value="${k}">${k + 1}. ${esc(spkName(k))}</option>`).join('') + '<option value="new">+ New name...</option>';
+  sel.value = Math.min(was, n - 1);
+}
+function toggleType(on){
+  const bar = $('#typeBar'); on = on ?? !bar.classList.contains('on');
+  bar.classList.toggle('on', on); $('#typeBtn').classList.toggle('primary', on);
+  if(!on){ typeT0 = null; return; }
+  fillTypeWho(); $('#typeIn').value = ''; $('#typeIn').focus(); ensureAudio();
+}
+function bindType(){
+  const inp = $('#typeIn'), v = $('#vid'), who = $('#typeWho');
+  who.onchange = () => { if(who.value !== 'new') return; const n = (prompt('Name') || '').trim(); if(!n){ who.value = 0; return; }
+    const list = []; const k0 = who.options.length - 1; for(let k = 0; k < k0; k++) list.push(spkName(k)); list.push(n); setSpeakers(list); remember(n); who.value = list.length - 1; inp.focus(); };
+  inp.onkeydown = e => {
+    if(e.key === 'Tab'){ e.preventDefault(); const n = who.options.length - 1; who.value = ((+who.value || 0) + (e.shiftKey ? n - 1 : 1)) % n; return; }
+    if(e.altKey && e.key === 'ArrowLeft'){ e.preventDefault(); seek(v.currentTime - 3); return; }
+    if(e.altKey && /^[1-9]$/.test(e.key)){ e.preventDefault(); if(+e.key <= who.options.length - 1) who.value = +e.key - 1; return; }
+    if(e.key === 'Escape'){ inp.value = ''; typeT0 = null; if(typePaused){ typePaused = false; v.play(); } return; }
+    if(e.key === 'Enter'){
+      e.preventDefault(); const text = inp.value.trim(); inp.value = '';
+      if(text && typeT0 != null){
+        const words = text.split(/\s+/).length, spoken = Math.min(7, Math.max(0.8, words * 0.33));
+        const len = typeLive && !typePaused ? Math.max(spoken * 0.6, v.currentTime - typeT0) : spoken;
+        const c = placeCaption(typeT0, len, +who.value || 0, true); c.t = text; caps.push(c); sortCaps(); lastSpk = c.spk;
+        splitLong(c); markDirty(); renderCaps(); renderTimeline();
+      }
+      typeT0 = null; if(typePaused){ typePaused = false; v.play(); }
+      return;
+    }
+    if(typeT0 == null && e.key.length === 1 && !e.ctrlKey && !e.metaKey){
+      typeLive = !v.paused; typeT0 = Math.max(0, v.currentTime - (v.paused ? 0 : 1.2));   // you start typing a beat after they start talking
+      if(!v.paused && $('#typePause').checked){ v.pause(); typePaused = true; }
+    }
+  };
+}
+
 // ---------- status / save ----------
 function updateStatus(){
   if(!$('#status') || !cur) return;
@@ -1059,7 +1204,8 @@ function updateStatus(){
 }
 async function save(){
   const body = { title:$('#title').value, layout:$('#layout').value, normalize:$('#norm').checked, segments:segs, captions:caps };
-  if(cur.kind === 'long'){ body.burn = $('#burn').checked; body.suggest = cur.suggest || []; }
+  if(cur.kind === 'long'){ body.burn = $('#burn').checked; body.srt_names = $('#srtNames').checked; body.suggest = cur.suggest || []; }
+  body.speakers = cur.speakers || [];
   const info = await post(`/api/clip/${enc()}`, body);
   Object.assign(cur, info); dirty = false; sortCaps(); renderCaps(); updateStatus(); refresh();
 }
@@ -1088,6 +1234,7 @@ function setupLong(){
   $('#tOut').textContent = 'Rendered video';
   $('#renderBtn').textContent = 'Save + render video';
   $('#burn').checked = !!cur.burn; $('#burn').onchange = () => markDirty();
+  $('#srtNames').checked = !!cur.srt_names; $('#srtNames').onchange = () => markDirty();
   $('#srtBtn').onclick = async () => { await save(); const r = await post(`/api/clip/${enc()}/srt`); toast('Saved ' + r.path.split(/[\\/]/).pop() + ' in the shorts folder'); };
   applyLayout(); renderTimeline();
 }
@@ -1479,11 +1626,18 @@ function tick(){
     const fade = +(cfg.title_fade || 0), st = toShort(t);
     $('#ttl').style.opacity = !fade || moving ? 1 : Math.max(0, Math.min(1, 1 - (st - fade) / 0.4));
     const cap = $('#cap'), i = caps.findIndex(c => c.on !== false && t >= c.s && t < c.e);
-    document.querySelectorAll('.crow').forEach(r => r.classList.toggle('on', +r.dataset.i === i));
+    if(i !== tick._lastI){ tick._lastI = i; document.querySelectorAll('.crow').forEach(r => r.classList.toggle('on', +r.dataset.i === i));
+      const box = $('#caps'), row = i >= 0 && document.querySelector(`.crow[data-i="${i}"]`);   // keep the playing line in view
+      if(row && !v.paused && !box.contains(document.activeElement) && (row.offsetTop < box.scrollTop || row.offsetTop + row.offsetHeight > box.scrollTop + box.clientHeight))
+        box.scrollTop = Math.max(0, row.offsetTop - box.clientHeight / 3); }
     if(i < 0){ cap.innerHTML = moving ? 'CAPTIONS GO HERE' : ''; if(moving) cap.style.color = '#fff'; }
     else {
       const c = caps[i]; let words = c.t.trim().split(/\s+/).filter(Boolean);
-      if(cur.kind === 'long'){ cap.style.color = '#fff'; cap.textContent = c.t.trim(); return; }   // plain subtitles, like the .srt
+      if(cur.kind === 'long'){ cap.style.color = '#fff';
+        const names = $('#srtNames').checked, lines = caps.filter(x => x.on !== false && t >= x.s && t < x.e).slice(0, 3).map(x => {
+          const k = caps.indexOf(x), prev = caps.slice(0, k).reverse().find(y => y.on !== false);
+          return (names && (!prev || (prev.spk || 0) !== (x.spk || 0)) ? spkName(x.spk || 0) + ': ' : '') + x.t.trim(); });
+        cap.innerHTML = lines.map(esc).join('<br>'); return; }   // plain subtitles, like the .srt   // plain subtitles, like the .srt
       if(cfg.caption_upper) words = words.map(w => w.toUpperCase());
       const k = Math.min(words.length - 1, Math.floor((t - c.s) / ((c.e - c.s) / words.length)));
       cap.style.color = spkColor(c.spk || 0);
@@ -1744,7 +1898,7 @@ function setupStyle(){
 // ---------- app settings ----------
 function openSettings(){
   const c = cfg;
-  $('#sInbox').value = c.inbox || ''; $('#sRec').value = c.recordings || ''; $('#sLayout').value = c.layout; $('#sModel').value = c.whisper_model; $('#sWords').value = c.max_words;
+  $('#sInbox').value = c.inbox || ''; $('#sRec').value = c.recordings || ''; $('#sLayout').value = c.layout; $('#sModel').value = c.whisper_model; $('#sWords').value = c.max_words; $('#sModelL').value = c.whisper_model_long || 'large-v3-turbo'; $('#sWordsL').value = c.long_max_words || 10;
   const r = c.items_rect || [0.005, 0.86, 0.27, 0.135]; ['rx','ry','rw','rh'].forEach((id, i) => $('#'+id).value = r[i]);
   const hr = c.hp_rect || [0.2083, 0.6157, 0.1042, 0.2639]; ['hx','hy','hw','hh'].forEach((id, i) => $('#'+id).value = hr[i]);
   $('#hsz').value = c.hp_height || 360; $('#shopDy').value = c.shop_items_dy ?? -0.036; const sb = (c.shop_bands || [[0, 0.8704, -0.0454]]).filter(b => b[2] != null); $('#shopB0').value = sb[0]?.[2] ?? 0; $('#shopB1').value = c.spikes_shop_dy ?? -0.0278;
@@ -1762,7 +1916,7 @@ $('#previewBox').onclick = () => {
   const img = $('#gridImg'); img.style.display = 'block'; img.src = `/api/frame/${enc()}?t=${t.toFixed(2)}&rect=${encodeURIComponent(JSON.stringify(rect()))}&hp=${encodeURIComponent(JSON.stringify(hpRect()))}&v=${Date.now()}`;
 };
 $('#sSave').onclick = async () => {
-  const body = { inbox:$('#sInbox').value.trim().replace(/^"|"$/g, ''), recordings:$('#sRec').value.trim().replace(/^"|"$/g, ''), layout:$('#sLayout').value, whisper_model:$('#sModel').value,
+  const body = { inbox:$('#sInbox').value.trim().replace(/^"|"$/g, ''), recordings:$('#sRec').value.trim().replace(/^"|"$/g, ''), layout:$('#sLayout').value, whisper_model:$('#sModel').value, whisper_model_long:$('#sModelL').value, long_max_words:+$('#sWordsL').value || 10,
     max_words:+$('#sWords').value, items_rect:rect(), hp_rect:hpRect(), hp_height:+$('#hsz').value, shop_items_dy:+$('#shopDy').value, shop_bands:(cfg.shop_bands || [[0, 0.8704, -0.0454]]).map((b, i) => i === 0 ? [b[0], b[1], +$('#shopB0').value] : b), spikes_shop_dy:+$('#shopB1').value,
     spikes_rect:(r => r[2] > 0 && r[3] > 0 ? r : [])(['px','py','pw','ph2'].map(id => +$('#'+id).value)) };
   try { cfg = await post('/api/config', body); toast('Settings saved'); $('#settings').close(); await refreshGeometry(); refresh(); }

@@ -356,7 +356,7 @@ def get_clip(name):
                 width=w, height=h, has_audio=has_audio, stack=shorts.stack_geometry(c, w, h, shorts.has_spikes_hud(c, p, meta["source"])),
                 hp={lay: shorts.hp_geometry(c, lay, w, h) for lay in ("crop", "stack")},
                 brand={lay: shorts.brand_geometry(c, lay, meta.get("title", "")) for lay in ("crop", "stack")},
-                shop=shorts.read_shop(p), spikes=shorts.has_spikes_hud(c, p, meta["source"]), kind=meta.get("kind", "short"), comp=meta.get("comp"), burn=bool(meta.get("burn")),
+                shop=shorts.read_shop(p), spikes=shorts.has_spikes_hud(c, p, meta["source"]), kind=meta.get("kind", "short"), comp=meta.get("comp"), burn=bool(meta.get("burn")), speakers=meta.get("speakers") or [], srt_names=bool(meta.get("srt_names")),
                 suggest=json.loads((p / "suggest.json").read_text()) if (p / "suggest.json").exists() else [],
                 srt=str(shorts.output_path(c, name).with_suffix(".srt")))
     if info["shop"] is None and name not in busy_names():
@@ -379,6 +379,10 @@ def save_clip(name):
         meta["spikes"] = None if b["spikes"] is None else bool(b["spikes"])
     if "burn" in b:
         meta["burn"] = bool(b["burn"])
+    if "srt_names" in b:
+        meta["srt_names"] = bool(b["srt_names"])
+    if "speakers" in b:   # names for speaker 1, 2, 3... on this clip
+        meta["speakers"] = [str(x).strip()[:40] for x in b["speakers"]][:30]
     if "suggest" in b:   # suggestions the user dismissed or applied are dropped from the list
         (p / "suggest.json").write_text(json.dumps([[float(x), float(y)] for x, y in b["suggest"]]))
     if "segments" in b:
@@ -651,7 +655,7 @@ def set_config():
     allowed = {"inbox", "layout", "whisper_model", "max_words", "caption_upper", "caption_font", "caption_size",
                "speaker_colors", "caption_highlight", "caption_outline", "caption_outline_w", "caption_y",
                "title_font", "title_size", "title_color", "title_outline", "stack_bg", "items_rect", "items_fit", "hp_rect", "hp_height", "hp_layouts",
-               "brand_enabled", "brand_text", "brand_size", "brand_pos", "hp_side", "shop_detect", "positions", "title_italic", "shop_items_dy", "shop_bands", "shop_bands_old", "spikes_rect", "spikes_shop_dy", "title_y_crop", "title_fade", "looks", "look", "saved", "recordings", "clip_len"}
+               "brand_enabled", "brand_text", "brand_size", "brand_pos", "hp_side", "shop_detect", "positions", "title_italic", "shop_items_dy", "shop_bands", "shop_bands_old", "spikes_rect", "spikes_shop_dy", "title_y_crop", "title_fade", "looks", "look", "saved", "recordings", "clip_len", "whisper_model_long", "long_max_words", "players"}
     shorts.save_cfg({k: v for k, v in b.items() if k in allowed})
     return jsonify(cfg())
 
