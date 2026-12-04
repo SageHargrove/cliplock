@@ -60,6 +60,7 @@ DEFAULTS = {
     # stat-spikes HUD mod (gun / spirit / health): its own box, shown left of the items when they keep their shape.
     # Empty = no spikes. In the shop the row moves up by spikes_shop_dy.
     "spikes_rect": [],
+    "spikes_since": 1796320000,     # clips recorded after this (unix time) have the spikes mod; per-clip override in the editor
     "spikes_shop_dy": -0.0278,           # stretch (fill the bottom) | fit (keep icon shape)
     # HP bar, overlaid on the left edge of the gameplay (keeps its shape)
     "hp_rect": [0.2083, 0.6157, 0.1042, 0.2639],
@@ -308,6 +309,28 @@ def _gray_strips(cfg, src, regions, size, fps):
     return [o[:n] for o in out]
 
 
+def _gray_strips_once(cfg, src, regions, size, fps):
+    """Same as _gray_strips but decodes the bottom-left quarter once and cuts every region from it (much faster
+    when there are several regions at a high frame rate)."""
+    import numpy as np
+    W, H = 640, 540            # the left third x bottom half of the screen, at about 1/3 scale
+    vf = f"fps={fps},crop=iw/3:ih/2:0:ih/2,scale={W}:{H},format=gray"
+    r = subprocess.run([cfg["ffmpeg"], "-v", "error", "-i", str(src), "-an", "-vf", vf, "-f", "rawvideo", "-"],
+                       capture_output=True, **NOWIN)
+    a = np.frombuffer(r.stdout, np.uint8)
+    n = a.size // (W * H)
+    a = a[:n * W * H].reshape(n, H, W)
+    out = []
+    for x, y, w, h in regions:       # fractions of the full screen
+        x0, y0 = int(x * 3 * W), int((y - 0.5) * 2 * H)
+        x1, y1 = int((x + w) * 3 * W), int((y + h - 0.5) * 2 * H)
+        crop = a[:, max(0, y0):y1, max(0, x0):x1].astype(np.float32)
+        ys = np.linspace(0, crop.shape[1] - 1, size[1]).astype(int)
+        xs = np.linspace(0, crop.shape[2] - 1, size[0]).astype(int)
+        out.append(crop[:, ys][:, :, xs])
+    return out
+
+
 def _ncc(frames, tpl):
     import numpy as np
     t = tpl - tpl.mean()
@@ -315,23 +338,39 @@ def _ncc(frames, tpl):
     return (f * t).sum(axis=(1, 2)) / (np.sqrt((f * f).sum(axis=(1, 2)) * (t * t).sum()) + 1e-6)
 
 
-def detect_shop(cfg, src, fps=4):
+def detect_shop(cfg, src, fps=None):
+    """Shop-open time ranges. With the spikes mod: the spikes row jumps up 30 px AND the item rows up 40 px (both
+    must match, flashes and transitions only fool one). Without it: the "ESC BACK" hint bottom-left."""
     try:
         import base64
         import numpy as np
     except ImportError:
         return []
-    x, y, w, h = SPIKE_REGION
-    norm, shop = _gray_strips(cfg, src, [(x, y, w, h), (x, y + SPIKE_SHOP_DY, w, h)], (135, 28), fps)
-    if not len(norm):
-        return []
-    st = np.frombuffer(base64.b64decode(SPIKE_TPL), np.uint8).reshape(28, 135).astype(np.float32)
-    a, b = _ncc(norm, st), _ncc(shop, st)
-    if (a > 0.5).mean() > 0.2 or (b > 0.5).mean() > 0.05:      # this clip has the spikes HUD
-        hit = (b > 0.4) & (a < 0.15) & (b - a > 0.35)      # spikes gone from their spot and showing 30 px higher
-        min_run = 3                                            # 0.75 s: a flicker in one or two frames isn't the shop
-    else:                                                      # older HUD: look for the "ESC BACK" hint
+    if fps is None:
+        try:
+            fps = 30 if probe(cfg, src)[2] < 150 else 4   # frame-accurate on clips: the shop can flicker open/closed
+        except Exception:
+            fps = 4
+    if recorded_at(src) >= cfg.get("spikes_since", 1796320000):
+        x, y, w, h = SPIKE_REGION
+        ir = (0.0073, 0.8704, 0.199, 0.115)
+        idy = cfg.get("shop_items_dy", -0.037)
+        a, b, ia, ib = _gray_strips_once(cfg, src, [(x, y, w, h), (x, y + SPIKE_SHOP_DY, w, h), ir,
+                                                    (ir[0], ir[1] + idy, ir[2], ir[3])], (135, 28), fps)
+        if not len(a):
+            return []
+        # templates from this clip itself (the spikes' numbers and glow change with your build)
+        T, U = np.median(a, 0), np.median(ia, 0)
+        if np.median(_ncc(a, T)) < 0.6:
+            T = np.frombuffer(base64.b64decode(SPIKE_TPL), np.uint8).reshape(28, 135).astype(np.float32)
+        sa, sb, ua, ub = _ncc(a, T), _ncc(b, T), _ncc(ia, U), _ncc(ib, U)
+        hit = (sb > 0.5) & (sb - sa > 0.3) & (ub > 0.9) & (ub - ua > 0.2)
+        min_run = 1
+    else:
+        fps = 4
         (frames,) = _gray_strips(cfg, src, [SHOP_REGION], (64, 16), fps)
+        if not len(frames):
+            return []
         t = np.frombuffer(base64.b64decode(SHOP_TPL), np.uint8).reshape(16, 64).astype(np.float32)
         hit = _ncc(frames, t) > 0.75
         min_run = 2
@@ -342,13 +381,14 @@ def detect_shop(cfg, src, fps=4):
             while j + 1 < len(hit) and hit[j + 1]:
                 j += 1
             if j - i + 1 >= min_run:
-                runs.append([i / fps - 0.15, (j + 1) / fps + 0.1])
+                pad = 0.5 / fps if fps >= 20 else 0.15
+                runs.append([i / fps - pad, (j + 1) / fps + (pad if fps >= 20 else 0.1)])
             i = j + 1
         else:
             i += 1
     merged = []
     for a_, b_ in runs:
-        if merged and a_ - merged[-1][1] < 0.3:
+        if merged and a_ - merged[-1][1] < (0.01 if fps >= 20 else 0.3):
             merged[-1][1] = b_
         else:
             merged.append([a_, b_])
@@ -356,41 +396,41 @@ def detect_shop(cfg, src, fps=4):
 
 
 def read_shop(wd):
-    p = Path(wd) / "shop.json"
+    p = Path(wd) / "shop2.json"
     return json.loads(p.read_text()) if p.exists() else None
 
 
+def recorded_at(src):
+    """When a clip was recorded: Statlocker names end in a ms timestamp, otherwise the file's modified time."""
+    m = re.search(r"-(1\d{12})$", Path(src).stem)
+    if m:
+        return int(m.group(1)) / 1000
+    try:
+        return Path(src).stat().st_mtime
+    except OSError:
+        return 0
+
+
 def has_spikes_hud(cfg, wd, src):
-    """Whether this clip was recorded with the stat-spikes HUD mod (spikes visible during normal play). Older clips
-    only show spikes inside the shop, which isn't wanted, so they get no spikes panel. Cached in hud.json."""
-    f = Path(wd) / "hud.json"
+    """Whether this clip was recorded with the stat-spikes HUD mod. Older clips only show spikes inside the shop,
+    which isn't wanted, so they get no spikes panel. The spikes' look changes a lot with your build, so this goes by
+    recording time (spikes_since) rather than by what's on screen; the editor can override it per clip."""
     if is_long(wd):
         return False          # full games are 16:9, no panels
-    if f.exists():
-        try:
-            return bool(json.loads(f.read_text()).get("spikes"))
-        except ValueError:
-            pass
-    found = False
-    try:
-        import base64
-        import numpy as np
-        x, y, w, h = SPIKE_REGION
-        (norm,) = _gray_strips(cfg, src, [(x, y, w, h)], (135, 28), 1)
-        if len(norm):
-            st = np.frombuffer(base64.b64decode(SPIKE_TPL), np.uint8).reshape(28, 135).astype(np.float32)
-            found = bool((_ncc(norm, st) > 0.5).mean() >= 0.15)
-    except Exception:
-        found = False
-    f.write_text(json.dumps({"spikes": found}))
-    return found
+    meta = load_meta(wd) if (Path(wd) / "clip.json").exists() else {}
+    if meta.get("spikes") is not None:
+        return bool(meta["spikes"])
+    if meta.get("kind") == "comp":
+        srcs = [load_meta(Path(cfg["work_dir"]) / m["clip"]).get("source", "") for m in meta.get("moments_src", [])]
+        return bool(srcs) and all(recorded_at(x) >= cfg.get("spikes_since", 1796320000) for x in srcs)
+    return recorded_at(src) >= cfg.get("spikes_since", 1796320000)
 
 
 def ensure_shop(cfg, wd, src):
     found = read_shop(wd)
     if found is None:
         found = detect_shop(cfg, src)
-        (Path(wd) / "shop.json").write_text(json.dumps(found))
+        (Path(wd) / "shop2.json").write_text(json.dumps(found))
     return found if cfg.get("shop_detect", True) else []
 
 
@@ -831,7 +871,7 @@ def prep_game(cfg, src, s, e, n, log=print):
         subprocess.run([cfg["ffmpeg"], "-y", "-v", "error", "-ss", f"{s:.3f}", "-i", str(src), "-t", f"{e - s:.3f}",
                         "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", "-avoid_negative_ts", "make_zero", str(out)],
                        check=True, **NOWIN)
-    (wd / "shop.json").write_text("[]")
+    (wd / "shop2.json").write_text("[]")
     meta = load_meta(wd) if (wd / "clip.json").exists() else {}
     meta.update({"source": str(out.resolve()), "kind": "long", "layout": "wide", "from": str(src), "range": [s, e]})
     meta.setdefault("title", "")
@@ -898,7 +938,7 @@ def build_comp(cfg, cid, log=print):
     name = comp_clip_name(cid)
     wd = Path(cfg["work_dir"]) / name
     wd.mkdir(parents=True, exist_ok=True)
-    parts, caps, off = [], [], 0.0
+    parts, caps, off, shops = [], [], 0.0, []
     vf = (f"scale={COMP_W}:{COMP_H}:force_original_aspect_ratio=decrease,pad={COMP_W}:{COMP_H}:(ow-iw)/2:(oh-ih)/2,"
           f"fps={COMP_FPS},setsar=1,format=yuv420p")
     for i, m in enumerate(moments, 1):
@@ -918,6 +958,10 @@ def build_comp(cfg, cid, log=print):
                 "-crf", "16", "-c:a", "aac", "-b:a", "192k", "-shortest", str(part)]
         subprocess.run(cmd, check=True, **NOWIN)
         parts.append(part)
+        for a_, b_ in ensure_shop(cfg, mwd, src):   # carry each moment's shop times over, shifted into place
+            lo_, hi_ = max(a_, s), min(b_, e)
+            if hi_ > lo_:
+                shops.append([round(lo_ - s + off, 2), round(hi_ - s + off, 2)])
         for c in read_captions(mwd):
             if not c.get("on", True) or c["e"] <= s or c["s"] >= e:
                 continue
@@ -936,14 +980,14 @@ def build_comp(cfg, cid, log=print):
     meta = load_meta(wd) if (wd / "clip.json").exists() else {}
     meta.pop("segments", None)
     meta.pop("rendered", None)
-    meta.update({"source": str(out.resolve()), "kind": "comp", "comp": cid})
+    meta.update({"source": str(out.resolve()), "kind": "comp", "comp": cid, "moments_src": [{"clip": m["clip"]} for m in moments]})
     meta.setdefault("title", comp.get("name", ""))
     meta.setdefault("layout", cfg["layout"])
     save_meta(wd, meta)
     write_captions(wd, caps)
-    for f in ("shop.json", "suggest.json"):
+    for f in ("shop2.json", "suggest.json"):
         (wd / f).unlink(missing_ok=True)
-    (wd / "shop.json").write_text(json.dumps(detect_shop(cfg, out)))
+    (wd / "shop2.json").write_text(json.dumps(shops))
     lm = wd / "list.json"     # show the compilation's name in the clip list
     lj = json.loads(lm.read_text(encoding="utf-8")) if lm.exists() else {}
     if not lj.get("label"):
@@ -1345,7 +1389,7 @@ def prep_one(cfg, clip, redo=False, log=print):
     meta.setdefault("layout", cfg["layout"])
     save_meta(wd, meta)
     log(f"checking {clip.name} for shop screens")
-    (wd / "shop.json").write_text(json.dumps(detect_shop(cfg, clip)))
+    (wd / "shop2.json").write_text(json.dumps(detect_shop(cfg, clip)))
     return name, True
 
 

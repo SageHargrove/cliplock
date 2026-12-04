@@ -37,6 +37,10 @@ def add_job(kind, name, fn):
 
 
 def worker():
+    try:
+        resume_queue()
+    except Exception:
+        pass
     while True:
         j, fn = job_q.get()
         j["status"] = "running"
@@ -105,23 +109,63 @@ def state():
     clips = sorted((clip_info(c, n) for n in names), key=lambda x: x["mtime"], reverse=True)
     pending = 0
     if c["inbox"] and Path(c["inbox"]).exists():
-        done = set(names)
-        pending = len(inbox_new(c, done))
+        pending = len(inbox_new(c))
+    # clips that were added but are still waiting for / going through transcription, so they don't seem to vanish
+    have = set(names)
+    working = [{"name": j["name"], "kind": j["kind"], "status": j["status"], "msg": j.get("msg", "")}
+               for j in jobs if j["status"] in ("queued", "running") and j["name"] not in have
+               and j["kind"] in ("transcribe", "game", "compile")]
     return jsonify({"config": c, "clips": clips, "jobs": jobs[-12:], "busy": sorted(busy_names()),
-                    "inbox_pending": pending, "base": str(shorts.BASE), "version": VERSION})
+                    "working": working, "inbox_pending": pending, "base": str(shorts.BASE), "version": VERSION})
 
 
 # ---------- adding clips ----------
 
+def _qfile():
+    return Path(cfg()["work_dir"]) / "_queue.json"
+
+
+def _queue_edit(fn):
+    with _lock:
+        f = _qfile()
+        try:
+            q = json.loads(f.read_text(encoding="utf-8")) if f.exists() else []
+        except ValueError:
+            q = []
+        q = fn(q)
+        f.write_text(json.dumps(q), encoding="utf-8")
+
+
 def queue_prep(c, path, redo=False):
-    name = shorts.slug(path)
-    return add_job("transcribe", name, lambda j: shorts.prep_one(c, path, redo, log=lambda m: j.update(msg=m)))
+    """Transcription jobs are also written to _queue.json, so closing the app mid-batch doesn't lose them:
+    whatever wasn't finished is picked back up the next time cliplock starts."""
+    name, path = shorts.slug(path), str(path)
+    _queue_edit(lambda q: q + [{"path": path, "redo": redo}] if all(x["path"] != path for x in q) else q)
+
+    def run(j):
+        shorts.prep_one(cfg(), path, redo, log=lambda m: j.update(msg=m))
+        _queue_edit(lambda q: [x for x in q if x["path"] != path])
+    return add_job("transcribe", name, run)
+
+
+def resume_queue():
+    f = _qfile()
+    try:
+        q = json.loads(f.read_text(encoding="utf-8")) if f.exists() else []
+    except ValueError:
+        q = []
+    for x in q:
+        if Path(x["path"]).exists():
+            queue_prep(cfg(), x["path"], x.get("redo", False))
+        else:
+            _queue_edit(lambda q2: [y for y in q2 if y["path"] != x["path"]])
 
 
 def inbox_new(c, have=None):
     """Clips in the clip folder that haven't been added yet and weren't hidden, newest first."""
-    if have is None:
-        have = {p.name for p in Path(c["work_dir"]).iterdir()}
+    if have is None:     # only finished clips: a folder left half-made by a closed app doesn't count as added
+        have = {p.name for p in Path(c["work_dir"]).iterdir() if (p / "clip.json").exists()}
+    have = set(have) | busy_names()     # queued/transcribing ones count as added
     hidden = set(c.get("inbox_hidden") or [])
     files = [f for f in shorts.find_clips(c, [c["inbox"]]) if shorts.slug(f) not in have and f.name not in hidden]
     return sorted(files, key=lambda f: f.stat().st_mtime, reverse=True)
@@ -312,7 +356,7 @@ def get_clip(name):
                 width=w, height=h, has_audio=has_audio, stack=shorts.stack_geometry(c, w, h, shorts.has_spikes_hud(c, p, meta["source"])),
                 hp={lay: shorts.hp_geometry(c, lay, w, h) for lay in ("crop", "stack")},
                 brand={lay: shorts.brand_geometry(c, lay, meta.get("title", "")) for lay in ("crop", "stack")},
-                shop=shorts.read_shop(p), kind=meta.get("kind", "short"), comp=meta.get("comp"), burn=bool(meta.get("burn")),
+                shop=shorts.read_shop(p), spikes=shorts.has_spikes_hud(c, p, meta["source"]), kind=meta.get("kind", "short"), comp=meta.get("comp"), burn=bool(meta.get("burn")),
                 suggest=json.loads((p / "suggest.json").read_text()) if (p / "suggest.json").exists() else [],
                 srt=str(shorts.output_path(c, name).with_suffix(".srt")))
     if info["shop"] is None and name not in busy_names():
@@ -331,6 +375,8 @@ def save_clip(name):
             meta[k] = b[k]
     if "normalize" in b:
         meta["normalize"] = bool(b["normalize"])
+    if "spikes" in b:     # per-clip override of the spikes panel (None = decide by recording date)
+        meta["spikes"] = None if b["spikes"] is None else bool(b["spikes"])
     if "burn" in b:
         meta["burn"] = bool(b["burn"])
     if "suggest" in b:   # suggestions the user dismissed or applied are dropped from the list
