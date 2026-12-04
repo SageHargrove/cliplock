@@ -122,13 +122,26 @@ def save_cfg(updates, path=None):
     p.write_text(json.dumps(cur, indent=2), encoding="utf-8")
 
 
+_probe_cache = {}
+
+
 def probe(cfg, path):
+    try:
+        st = Path(path).stat()
+        key = (str(path), st.st_mtime, st.st_size)
+    except OSError:
+        key = None
+    if key and key in _probe_cache:
+        return _probe_cache[key]
     r = subprocess.run([cfg["ffprobe"], "-v", "error", "-show_entries", "stream=codec_type,width,height:format=duration",
                         "-of", "json", str(path)], capture_output=True, text=True, check=True, **NOWIN)
     d = json.loads(r.stdout)
     v = next(s for s in d["streams"] if s.get("codec_type") == "video")
     has_audio = any(s.get("codec_type") == "audio" for s in d["streams"])
-    return int(v["width"]), int(v["height"]), float(d["format"]["duration"]), has_audio
+    out = int(v["width"]), int(v["height"]), float(d["format"]["duration"]), has_audio
+    if key:
+        _probe_cache[key] = out
+    return out
 
 
 def slug(p):
@@ -349,6 +362,8 @@ def has_spikes_hud(cfg, wd, src):
     """Whether this clip was recorded with the stat-spikes HUD mod (spikes visible during normal play). Older clips
     only show spikes inside the shop, which isn't wanted, so they get no spikes panel. Cached in hud.json."""
     f = Path(wd) / "hud.json"
+    if is_long(wd):
+        return False          # full games are 16:9, no panels
     if f.exists():
         try:
             return bool(json.loads(f.read_text()).get("spikes"))

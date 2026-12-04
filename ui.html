@@ -512,11 +512,11 @@ function renderMain(){
         <button id="moveBtn" title="Drag the title, badge, captions and HP bar to where you want them">✥ Move things</button>
         <button id="resetPos" style="display:none" title="Put everything back where it starts for this layout">Reset spots</button></div>
       <div class="phone" id="phone">
-        <video id="bgv" muted playsinline preload="auto"></video>
+        <video id="bgv" muted playsinline preload="auto" style="display:none"></video>
         <div class="panel" id="game"><video id="vid" playsinline preload="auto"></video></div>
-        <div class="panel" id="items"><video id="itv" muted playsinline preload="auto"></video><div class="band" id="items2"><video id="itv2" muted playsinline preload="auto"></video></div><div class="band" id="items3"><video id="itv3" muted playsinline preload="auto"></video></div><div class="band" id="items4"><video id="itv4" muted playsinline preload="auto"></video></div></div>
-        <div class="panel" id="spikes"><video id="spv" muted playsinline preload="auto"></video></div>
-        <div class="panel" id="hp"><video id="hpv" muted playsinline preload="auto"></video></div>
+        <div class="panel" id="items" style="display:none"><video id="itv" muted playsinline preload="auto"></video><div class="band" id="items2"><video id="itv2" muted playsinline preload="auto"></video></div><div class="band" id="items3"><video id="itv3" muted playsinline preload="auto"></video></div><div class="band" id="items4"><video id="itv4" muted playsinline preload="auto"></video></div></div>
+        <div class="panel" id="spikes" style="display:none"><video id="spv" muted playsinline preload="auto"></video></div>
+        <div class="panel" id="hp" style="display:none"><video id="hpv" muted playsinline preload="auto"></video></div>
         <div class="ov ttl" id="ttl"></div>
         <div id="brand" class="brand"><img id="brandImg" alt=""><span id="brandTxt"></span></div>
         <div class="ov cap" id="cap"></div>
@@ -660,7 +660,7 @@ function renderMain(){
     $('#compInfo').textContent = 'Built from a compilation. Change, reorder or trim its moments there, then rebuild (that resets caption edits made here).';
     $('#compEdit').onclick = () => openComps(cur.comp);
   }
-  $('#vid').src = `/media/source/${enc()}`; ['#bgv','#itv','#itv2','#itv3','#itv4','#spv','#hpv'].forEach(x => $(x).src = $('#vid').src);
+  $('#vid').src = `/media/source/${enc()}`;   // panel videos get the source only when their panel is actually shown (see slaves)
   setTab(); renderCaps(); resetHistory(); renderTimeline(); updateStatus();
   if(cur.shop == null) pollShop(cur.name);
 }
@@ -715,7 +715,11 @@ function updatePlayer(t){
   $('#pctl').style.display = tab === 'source' ? '' : 'none';
 }
 
-function slaves(){ return ['#bgv','#itv','#itv2','#itv3','#itv4','#spv','#hpv'].map(s => $(s)).filter(x => x && x.style.display !== 'none' && x.parentElement.style.display !== 'none' && !(/^itv[234]$/.test(x.id) && !$('#items').classList.contains('shop'))); }
+function slaves(){
+  const v = $('#vid');
+  return ['#bgv','#itv','#itv2','#itv3','#itv4','#spv','#hpv'].map(s => $(s)).filter(x => x && x.style.display !== 'none' && x.parentElement.style.display !== 'none' && !(/^itv[234]$/.test(x.id) && !$('#items').classList.contains('shop')))
+    .map(x => { if(v && v.src && x.src !== v.src){ x.src = v.src; x.currentTime = v.currentTime; } return x; });
+}
 function togglePlay(){ const v = $('#vid'); if(tab!=='source') return; ensureAudio(); v.paused ? v.play() : v.pause(); }
 function seek(t){ const v = $('#vid'); v.currentTime = Math.max(0, Math.min(cur.duration || 1e9, t)); }
 
@@ -995,7 +999,9 @@ function sortCaps(){ caps.sort((a, b) => a.s - b.s); }
 function renderCaps(){
   const box = $('#caps'); box.innerHTML = '';
   if(!caps.length){ box.innerHTML = '<div class="dim">No captions. Add some, or re-transcribe.</div>'; return; }
-  caps.forEach((c, i) => {
+  const gen = (renderCaps._gen = (renderCaps._gen || 0) + 1);
+  // long games have hundreds of lines: draw the first screenful now and the rest in small batches after
+  const rowFor = (c, i) => {
     const r = document.createElement('div'); r.className = 'crow'; r.dataset.i = i;
     r.classList.toggle('off', c.on === false);
     r.innerHTML = `<input type="checkbox" title="show this caption on the video" ${c.on === false ? '' : 'checked'}><button title="play from here">▶</button><input value="${f2(c.s)}" title="start (s)"><input value="${f2(c.e)}" title="end (s)">
@@ -1013,9 +1019,17 @@ function renderCaps(){
     ti.oninput = () => { c.t = ti.value; markDirty('text' + i); };
     ti.onfocus = () => { $('#vid').pause(); seek(c.s + 0.01); };
     db.onclick = () => { caps.splice(i, 1); markDirty(); renderCaps(); renderTimeline(); };
-    box.appendChild(r);
-  });
-  markCutCaps();
+    return r;
+  };
+  let i = 0;
+  const batch = n => {
+    if(gen !== renderCaps._gen || !box.isConnected) return;
+    const frag = document.createDocumentFragment();
+    for(const end = Math.min(caps.length, i + n); i < end; i++) frag.appendChild(rowFor(caps[i], i));
+    box.appendChild(frag); markCutCaps();
+    if(i < caps.length) setTimeout(() => batch(150), 0);
+  };
+  batch(60);
 }
 function markCutCaps(){
   document.querySelectorAll('.crow').forEach(r => { const c = caps[+r.dataset.i]; if(!c) return;
