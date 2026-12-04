@@ -246,7 +246,7 @@
   <label class="drop" id="drop">drop videos here <input type="file" id="fileIn" accept="video/*" multiple hidden></label>
   <div class="spacer"></div>
   <span id="jobs"></span>
-  <button id="openOut">Open shorts folder</button>
+  <button id="openOut" title="Videos/cliplock: recordings, games, and everything ready to upload">Open video folder</button>
   <button id="settingsBtn">Settings</button>
 </header>
 <div class="wrap">
@@ -290,7 +290,7 @@
 
 <dialog id="gamePicker" style="width:min(1250px, 97vw)">
   <h2 style="margin:0 0 4px">Pick a game</h2>
-  <div class="dim" style="margin-bottom:10px">Pick a stream recording, and cliplock finds the matches in it. Click a game to watch it, tick the ones you want to clip from, then add them. Each one gets cut out as its own file (in clips/games), ready for ✂ Clip this.</div>
+  <div class="dim" style="margin-bottom:10px">Pick a stream recording, and cliplock finds the matches in it. Click a game to watch it, tick the ones you want to clip from, then add them. Each one gets cut out as its own file (in 2 games, in your video folder), ready for ✂ Clip this.</div>
   <div class="pickwrap">
     <div class="picklist" id="recList" style="flex:0 0 32%; grid-template-columns:1fr"></div>
     <div class="picklist" id="gameList" style="flex:1 1 34%; grid-template-columns:1fr"></div>
@@ -323,7 +323,8 @@
   <h2 style="margin:0 0 6px">Settings</h2>
   <div class="dim" style="margin-bottom:10px">How a short looks (captions, title, badge, layout) is in the Style card next to each clip.</div>
   <div class="row"><label>Clip folder</label><input class="grow" id="sInbox" placeholder="C:/Users/you/Videos/Statlocker/clips"></div>
-  <div class="row"><label>Recordings</label><input class="grow" id="sRec" placeholder="where OBS saves full recordings (empty = the clip folder)"></div>
+  <div class="row"><label>Video folder</label><input class="grow" id="sLib" placeholder="C:/Users/you/Videos/cliplock"><span class="dim">recordings, games and ready-to-upload videos</span></div>
+  <div class="row"><label>Recordings</label><input class="grow" id="sRec" placeholder="where OBS saves full recordings (empty = Video folder/1 recordings)"></div>
   <div class="row"><label>After a game</label><input type="number" id="sTail" min="0" max="600" step="5"><span class="dim">seconds kept after the match ends, for the post-game stats</span></div>
   <div class="row"><label>New clips</label>
     <select id="sLayout"><option value="crop">Full screen (crop)</option><option value="stack">Stack (title + gameplay + items)</option></select>
@@ -509,7 +510,7 @@ const drop = $('#drop');
 document.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
 document.addEventListener('dragleave', e => { if(!e.relatedTarget) drop.classList.remove('over'); });
 document.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); if(e.dataTransfer.files.length) uploadFiles(e.dataTransfer.files); });
-$('#openOut').onclick = () => post('/api/open', {what:'output'});
+$('#openOut').onclick = () => post('/api/open', {what:'library'});
 
 // ---------- open / render editor ----------
 async function openClip(name, keep){
@@ -562,13 +563,15 @@ function renderMain(){
         <div class="row"><label>Layout</label><select id="layout"><option value="crop">Full screen (crop)</option><option value="stack">Stack (title + gameplay + items)</option></select>
           <label style="width:auto;margin-left:8px"><input type="checkbox" id="norm"> Even out loudness</label>
           <label style="width:auto;margin-left:8px" id="spkWrap" title="Gun / spirit / health spikes beside the items (stack layout, keep icon shape). Set automatically by when the clip was recorded."><input type="checkbox" id="spkOn"> Spikes panel</label></div>
-        <div class="row" id="longRow" style="display:none"><span class="dim">Full game. Trim it with the timeline (Q / W cut left / right of the playhead, Ctrl+B splits) and render a clean copy for YouTube, or press ✂ Clip this (C) to send a moment to a compilation, which gets captions when it's built. The untouched game file is in clips/games.</span></div>
+        <div class="row" id="longRow" style="display:none"><span class="dim">Full game. Trim it with the timeline (Q / W cut left / right of the playhead, Ctrl+B splits) and render a clean copy for YouTube, or press ✂ Clip this (C) to send a moment to a compilation, which gets captions when it's built. The untouched game file is in 2 games; renders go to 3 ready to upload.</span></div>
         <div class="row" id="compRow" style="display:none"><span class="dim" id="compInfo"></span><button id="compEdit">Edit moments</button></div>
         <div class="actions">
           <button class="primary" id="renderBtn">Save + render</button>
           <button id="saveBtn">Save</button>
           <button id="retx">Re-transcribe</button>
           <button id="clipThisBtn" title="Add the last few seconds before the playhead to a compilation (C)">✂ Clip this</button>
+          <button id="revealBtn" title="Open the folder with the rendered video selected">📂 Show file</button>
+          <button id="copyPath" title="Copy the rendered video's full path">Copy path</button>
           <button class="danger" id="del">Remove</button>
           <span class="dim" id="status"></span>
         </div>
@@ -666,7 +669,7 @@ function renderMain(){
   $('#del').onclick = async () => { const n = cur.name; await api(`/api/clip/${enc()}`, {method:'DELETE'}); cur = null; dirty = false; refresh(); renderMain(); removedToast([n]); };
   $('#addCap').onclick = () => { v.pause(); const c = placeCaption(v.currentTime, 1.5, lastSpk); c.t = ''; caps.push(c); sortCaps(); markDirty(); renderCaps(); focusCap(caps.indexOf(c)); };
   $('#typeBtn').onclick = () => toggleType();
-  bindType();
+  bindType(); bindFileButtons();
   $('#splitCap').onclick = splitCaption;
   $('#allOn').onclick = () => { caps.forEach(c => c.on = true); markDirty(); renderCaps(); renderTimeline(); };
   $('#allOff').onclick = () => { caps.forEach(c => c.on = false); markDirty(); renderCaps(); renderTimeline(); };
@@ -761,6 +764,7 @@ function setTab(){
   const out = $('#outv');
   $('#tSrc').classList.toggle('on', tab==='source'); $('#tOut').classList.toggle('on', tab==='output');
   $('#tOut').disabled = !cur.has_output;
+  $('#revealBtn').style.display = $('#copyPath').style.display = cur.has_output ? '' : 'none';
   if(tab==='output' && cur.has_output){ $('#vid').pause(); out.src = `/media/output/${enc()}?v=${Date.now()}`; out.style.display = ''; }
   else { tab='source'; out.pause(); out.style.display = 'none'; }
   if($('#pctl')) $('#pctl').style.display = tab === 'source' ? '' : 'none';
@@ -1190,12 +1194,24 @@ function bindType(){
   };
 }
 
+// ---------- the rendered file: show it in Explorer or copy its path ----------
+function bindFileButtons(){
+  $('#revealBtn').onclick = async () => { const r = await post(`/api/reveal/${enc()}`); if(r.error) toast(r.error); };
+  $('#copyPath').onclick = async () => {
+    const path = cur.output_path || '';
+    try { await navigator.clipboard.writeText(path); }
+    catch(e){ const t = document.createElement('textarea'); t.value = path; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); }
+    toast('Copied ' + path);
+  };
+}
+
 // ---------- status / save ----------
 function updateStatus(){
   if(!$('#status') || !cur) return;
   $('#status').textContent = cur._busy ? 'working...' : dirty ? 'unsaved changes' : cur.up_to_date ? 'rendered, up to date' : cur.has_output ? 'changed since last render' : 'not rendered yet';
   $('#renderBtn').disabled = $('#retx').disabled = !!cur._busy;
   $('#tOut').disabled = !cur.has_output;
+  $('#revealBtn').style.display = $('#copyPath').style.display = cur.has_output ? '' : 'none';
 }
 async function save(){
   const body = { title:$('#title').value, layout:$('#layout').value, normalize:$('#norm').checked, segments:segs, captions:caps };
@@ -1888,7 +1904,7 @@ function setupStyle(){
 // ---------- app settings ----------
 function openSettings(){
   const c = cfg;
-  $('#sInbox').value = c.inbox || ''; $('#sRec').value = c.recordings || ''; $('#sTail').value = c.game_tail ?? 60; $('#sLayout').value = c.layout; $('#sModel').value = c.whisper_model; $('#sWords').value = c.max_words;
+  $('#sInbox').value = c.inbox || ''; $('#sLib').value = c.library || ''; $('#sRec').value = c.recordings || ''; $('#sTail').value = c.game_tail ?? 60; $('#sLayout').value = c.layout; $('#sModel').value = c.whisper_model; $('#sWords').value = c.max_words;
   const r = c.items_rect || [0.005, 0.86, 0.27, 0.135]; ['rx','ry','rw','rh'].forEach((id, i) => $('#'+id).value = r[i]);
   const hr = c.hp_rect || [0.2083, 0.6157, 0.1042, 0.2639]; ['hx','hy','hw','hh'].forEach((id, i) => $('#'+id).value = hr[i]);
   $('#hsz').value = c.hp_height || 360; $('#shopDy').value = c.shop_items_dy ?? -0.036; const sb = (c.shop_bands || [[0, 0.8704, -0.0454]]).filter(b => b[2] != null); $('#shopB0').value = sb[0]?.[2] ?? 0; $('#shopB1').value = c.spikes_shop_dy ?? -0.0278;
@@ -1906,7 +1922,7 @@ $('#previewBox').onclick = () => {
   const img = $('#gridImg'); img.style.display = 'block'; img.src = `/api/frame/${enc()}?t=${t.toFixed(2)}&rect=${encodeURIComponent(JSON.stringify(rect()))}&hp=${encodeURIComponent(JSON.stringify(hpRect()))}&v=${Date.now()}`;
 };
 $('#sSave').onclick = async () => {
-  const body = { inbox:$('#sInbox').value.trim().replace(/^"|"$/g, ''), recordings:$('#sRec').value.trim().replace(/^"|"$/g, ''), game_tail:Math.max(0, +$('#sTail').value || 0), layout:$('#sLayout').value, whisper_model:$('#sModel').value,
+  const body = { inbox:$('#sInbox').value.trim().replace(/^"|"$/g, ''), library:$('#sLib').value.trim().replace(/^"|"$/g, ''), recordings:$('#sRec').value.trim().replace(/^"|"$/g, ''), game_tail:Math.max(0, +$('#sTail').value || 0), layout:$('#sLayout').value, whisper_model:$('#sModel').value,
     max_words:+$('#sWords').value, items_rect:rect(), hp_rect:hpRect(), hp_height:+$('#hsz').value, shop_items_dy:+$('#shopDy').value, shop_bands:(cfg.shop_bands || [[0, 0.8704, -0.0454]]).map((b, i) => i === 0 ? [b[0], b[1], +$('#shopB0').value] : b), spikes_shop_dy:+$('#shopB1').value,
     spikes_rect:(r => r[2] > 0 && r[3] > 0 ? r : [])(['px','py','pw','ph2'].map(id => +$('#'+id).value)) };
   try { cfg = await post('/api/config', body); toast('Settings saved'); $('#settings').close(); await refreshGeometry(); refresh(); }

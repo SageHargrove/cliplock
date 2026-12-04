@@ -37,7 +37,7 @@ The preview on the left is the 9:16 short as it'll come out: layout, title, capt
 
 **Clip card**: title (big top text), layout (Full screen or Stack), **Save + render**. `Ctrl+S` saves.
 
-Finished shorts land in `shorts_out` (**Open shorts folder**), named `<clip>_short.mp4`.
+Your videos live in `Videos/cliplock` (**Open video folder**): `1 recordings` (OBS recordings and VODs), `2 games` (matches cut out of them), and `3 ready to upload` with `youtube`, `shorts` and `compilations`. Each rendered clip has **Show file** and **Copy path** buttons.
 
 ## Settings
 

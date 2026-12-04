@@ -38,6 +38,10 @@ def add_job(kind, name, fn):
 
 def worker():
     try:
+        shorts.migrate_library(cfg())
+    except Exception:
+        pass
+    try:
         resume_queue()
     except Exception:
         pass
@@ -211,7 +215,7 @@ def recordings():
     root = rec_root(c)
     if not root or not Path(root).exists():
         return jsonify({"error": "Set your recordings folder in Settings first."}), 400
-    games_dir = (shorts.BASE / "clips" / "games").resolve()
+    games_dir = shorts.games_dir(c).resolve()
     out = []
     for f in Path(root).rglob("*"):
         if f.suffix.lower() not in shorts.VIDEO_EXT or games_dir in f.resolve().parents:
@@ -358,7 +362,7 @@ def get_clip(name):
                 brand={lay: shorts.brand_geometry(c, lay, meta.get("title", "")) for lay in ("crop", "stack")},
                 shop=shorts.read_shop(p), spikes=shorts.has_spikes_hud(c, p, meta["source"]), kind=meta.get("kind", "short"), comp=meta.get("comp"), burn=bool(meta.get("burn")), speakers=meta.get("speakers") or [], srt_names=bool(meta.get("srt_names")),
                 suggest=json.loads((p / "suggest.json").read_text()) if (p / "suggest.json").exists() else [],
-                srt=str(shorts.output_path(c, name).with_suffix(".srt")))
+                srt=str(shorts.output_path(c, name).with_suffix(".srt")), output_path=str(shorts.output_path(c, name)))
     if info["shop"] is None and name not in busy_names():
         src = meta["source"]
         add_job("shop check", name, lambda j: shorts.ensure_shop(c, p, src))
@@ -655,7 +659,7 @@ def set_config():
     allowed = {"inbox", "layout", "whisper_model", "max_words", "caption_upper", "caption_font", "caption_size",
                "speaker_colors", "caption_highlight", "caption_outline", "caption_outline_w", "caption_y",
                "title_font", "title_size", "title_color", "title_outline", "stack_bg", "items_rect", "items_fit", "hp_rect", "hp_height", "hp_layouts",
-               "brand_enabled", "brand_text", "brand_size", "brand_pos", "hp_side", "shop_detect", "positions", "title_italic", "shop_items_dy", "shop_bands", "shop_bands_old", "spikes_rect", "spikes_shop_dy", "title_y_crop", "title_fade", "looks", "look", "saved", "recordings", "clip_len", "players", "game_tail"}
+               "brand_enabled", "brand_text", "brand_size", "brand_pos", "hp_side", "shop_detect", "positions", "title_italic", "shop_items_dy", "shop_bands", "shop_bands_old", "spikes_rect", "spikes_shop_dy", "title_y_crop", "title_fade", "looks", "look", "saved", "recordings", "clip_len", "players", "game_tail", "library"}
     shorts.save_cfg({k: v for k, v in b.items() if k in allowed})
     return jsonify(cfg())
 
@@ -687,12 +691,25 @@ def frame(name):
 def open_folder():
     what = request.get_json(force=True).get("what", "output")
     c = cfg()
-    folder = {"output": c["output_dir"], "work": c["work_dir"], "inbox": c["inbox"] or c["upload_dir"]}[what]
+    folder = {"output": c["output_dir"], "library": c["library"], "work": c["work_dir"], "inbox": c["inbox"] or c["upload_dir"]}[what]
     if sys.platform.startswith("win"):
         os.startfile(folder)  # noqa
     else:
         subprocess.Popen(["xdg-open" if sys.platform.startswith("linux") else "open", folder])
     return jsonify({"ok": True})
+
+
+@app.post("/api/reveal/<name>")
+def reveal(name):
+    """Open the folder with the rendered video selected, ready to drag into YouTube or wherever."""
+    out = shorts.output_path(cfg(), name)
+    if not out.exists():
+        return jsonify({"error": "Not rendered yet"}), 404
+    if sys.platform.startswith("win"):
+        subprocess.Popen(["explorer", "/select,", str(out)])
+    else:
+        subprocess.Popen(["xdg-open" if sys.platform.startswith("linux") else "open", str(out.parent)])
+    return jsonify({"ok": True, "path": str(out)})
 
 
 def stop_old_instance(port):

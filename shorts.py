@@ -21,10 +21,11 @@ from pathlib import Path
 DEFAULTS = {
     "inbox": "",
     "clip_len": 10,                 # Clip this: grab this many seconds before the playhead
-    "recordings": "",               # where full stream recordings live (Pick game); empty = the clip folder
+    "library": "",                  # where your videos live; empty = Videos/cliplock
+    "recordings": "",               # where full stream recordings live (Pick game); empty = library/1 recordings
     "work_dir": "shorts_work",
-    "output_dir": "shorts_out",
-    "upload_dir": "clips",
+    "output_dir": "",               # empty = library/3 ready to upload
+    "upload_dir": "",               # dropped files land here; empty = library/1 recordings
     "ffmpeg": "ffmpeg",
     "ffprobe": "ffprobe",
     "layout": "crop",                 # crop (full screen) | stack (title + gameplay + items)
@@ -114,11 +115,114 @@ def load_cfg(path=None):
     sc = cfg.get("speaker_colors") or []
     if len(sc) < 6 and [x.upper() for x in sc] == DEFAULTS["speaker_colors"][:len(sc)]:
         cfg["speaker_colors"] = DEFAULTS["speaker_colors"]     # old 4-color default -> 6 (a team is 6 players)
+    lib = Path(cfg.get("library") or Path.home() / "Videos" / "cliplock")
+    cfg["library"] = str(lib)
+    cfg["output_dir"] = cfg.get("output_dir") or str(lib / LIB["up"])
+    cfg["upload_dir"] = cfg.get("upload_dir") or str(lib / LIB["rec"])
+    cfg["recordings"] = cfg.get("recordings") or str(lib / LIB["rec"])
     for k in ("work_dir", "output_dir", "upload_dir"):
         d = Path(cfg[k])
         cfg[k] = str(d if d.is_absolute() else BASE / d)
         Path(cfg[k]).mkdir(parents=True, exist_ok=True)
+    for d in (lib / LIB["games"], *(Path(cfg["output_dir"]) / x for x in UP_DIRS.values())):
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
     return cfg
+
+
+# your videos, kept apart by what they are
+LIB = {"rec": "1 recordings", "games": "2 games", "up": "3 ready to upload"}
+UP_DIRS = {"long": "youtube", "short": "shorts", "comp": "compilations"}
+
+
+def games_dir(cfg):
+    return Path(cfg["library"]) / LIB["games"]
+
+
+def migrate_library(cfg, log=print):
+    """Move videos from the old spots inside the app folder (clips/, clips/obs, clips/games, shorts_out) into the
+    library, and point clips at their new files. Safe to run every start: a file that's still being recorded is
+    locked and simply gets moved next time."""
+    lib, moved = Path(cfg["library"]), {}
+    rec, up = lib / LIB["rec"], Path(cfg["output_dir"])
+    old_clips, old_out = BASE / "clips", BASE / "shorts_out"
+
+    def mv(f, dest):
+        if not f.is_file() or time.time() - f.stat().st_mtime < 20:
+            return
+        dest.mkdir(parents=True, exist_ok=True)
+        to = dest / f.name
+        if to.exists():
+            return
+        try:
+            shutil.move(str(f), str(to))
+            moved[os.path.normcase(str(f.resolve()))] = str(to)
+        except OSError:
+            pass   # in use (OBS still writing it): next start
+
+    def up_dir(f):
+        n = f.name
+        if f.stem.endswith("_youtube"):
+            return up / UP_DIRS["long"]
+        return up / (UP_DIRS["comp"] if n.startswith("comp_") else UP_DIRS["short"])
+
+    if old_clips.resolve() != rec.resolve():
+        for sub in ("obs", ""):
+            d = old_clips / sub if sub else old_clips
+            if d.is_dir():
+                for f in d.iterdir():
+                    if f.suffix.lower() in VIDEO_EXT:
+                        mv(f, rec)
+        if (old_clips / "games").is_dir():
+            for f in (old_clips / "games").iterdir():
+                mv(f, games_dir(cfg))
+        if (old_clips / "comps").is_dir():
+            for f in (old_clips / "comps").iterdir():
+                mv(f, Path(cfg["work_dir"]) / "_comp_src")
+    if old_out.is_dir() and old_out.resolve() != up.resolve():
+        for f in old_out.iterdir():
+            mv(f, up_dir(f))
+    # shorts rendered straight into the top of "ready to upload" by older versions
+    for f in up.glob("*.*"):
+        mv(f, up_dir(f))
+    # clips point at their source by path: follow the move (or find a file that went missing by name)
+    roots = [rec, games_dir(cfg), Path(cfg["upload_dir"]), Path(cfg["work_dir"]) / "_comp_src"]
+    for mf in Path(cfg["work_dir"]).glob("*/clip.json"):
+        try:
+            meta = json.loads(mf.read_text(encoding="utf-8"))
+            src = meta.get("source") or ""
+            key = os.path.normcase(str(Path(src).resolve())) if src else ""
+            new = moved.get(key)
+            if not new and src and not Path(src).exists():
+                new = next((str(r / Path(src).name) for r in roots if (r / Path(src).name).exists()), None)
+            if new:
+                meta["source"] = new
+                mf.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+        except (OSError, ValueError):
+            continue
+    q = Path(cfg["work_dir"]) / "_queue.json"
+    if moved and q.exists():
+        try:
+            items = json.loads(q.read_text(encoding="utf-8"))
+            for x in items:
+                x["path"] = moved.get(os.path.normcase(str(Path(x["path"]).resolve())), x["path"])
+            q.write_text(json.dumps(items), encoding="utf-8")
+        except (OSError, ValueError):
+            pass
+    saved = json.loads(cfg_path().read_text(encoding="utf-8")) if cfg_path().exists() else {}
+    r = saved.get("recordings") or ""
+    if r and Path(r).resolve() in (old_clips.resolve(), (old_clips / "obs").resolve()):
+        save_cfg({"recordings": ""})     # empty = the library's recordings folder
+    for d in (old_clips / "obs", old_clips / "games", old_clips / "comps", old_clips, old_out):
+        try:
+            d.rmdir()   # only if empty
+        except OSError:
+            pass
+    if moved:
+        log(f"moved {len(moved)} file(s) into {lib}")
+    return moved
 
 
 def save_cfg(updates, path=None):
@@ -917,7 +1021,7 @@ def prep_game(cfg, src, s, e, n, log=print):
     no transcription here, a moment gets its captions when its compilation is built."""
     src = Path(src)
     name = f"{slug(src)[:48]}_game{n}"
-    out_dir = BASE / "clips" / "games"
+    out_dir = games_dir(cfg)
     out_dir.mkdir(parents=True, exist_ok=True)
     out = out_dir / f"{name}{src.suffix if src.suffix.lower() in ('.mp4', '.mkv', '.mov') else '.mp4'}"
     wd = Path(cfg["work_dir"]) / name
@@ -988,7 +1092,7 @@ def build_comp(cfg, cid, log=print):
     moments = comp.get("moments") or []
     if not moments:
         raise RuntimeError("This compilation has no moments yet.")
-    out_dir = BASE / "clips" / "comps"
+    out_dir = Path(cfg["work_dir"]) / "_comp_src"   # the joined source video; the finished short goes to compilations
     out_dir.mkdir(parents=True, exist_ok=True)
     name = comp_clip_name(cid)
     wd = Path(cfg["work_dir"]) / name
@@ -1276,7 +1380,8 @@ def is_long(wd):
 
 def output_path(cfg, name):
     long = is_long(Path(cfg["work_dir"]) / name)
-    return (Path(cfg["output_dir"]) / f"{name}_{'youtube' if long else 'short'}.mp4").resolve()
+    sub = UP_DIRS["long"] if long else UP_DIRS["comp"] if name.startswith("comp_") else UP_DIRS["short"]
+    return (Path(cfg["output_dir"]) / sub / f"{name}_{'youtube' if long else 'short'}.mp4").resolve()
 
 
 def srt_time(t):
