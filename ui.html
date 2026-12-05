@@ -694,7 +694,7 @@ function renderMain(){
   }
   $('#vid').src = `/media/source/${enc()}`;   // panel videos get the source only when their panel is actually shown (see slaves)
   setTab(); renderCaps(); resetHistory(); renderTimeline(); updateStatus();
-  if(cur.shop == null) pollShop(cur.name);
+  if(cur.shop == null || cur.dead == null) pollShop(cur.name);
 }
 async function pollShop(name){
   // a new clip gets checked for shop screens in the background; pick the result up when it lands
@@ -702,7 +702,7 @@ async function pollShop(name){
     await new Promise(r => setTimeout(r, 3000));
     if(!cur || cur.name !== name) return;
     const info = await api(`/api/clip/${encodeURIComponent(name)}`).catch(() => null);
-    if(info && info.shop != null){ if(cur && cur.name === name){ cur.shop = info.shop; window._inShop = null; renderTimeline(); } return; }
+    if(info && info.shop != null && info.dead != null){ if(cur && cur.name === name){ cur.shop = info.shop; cur.dead = info.dead || []; window._inShop = null; renderTimeline(); } return; }
   }
 }
 
@@ -1609,13 +1609,15 @@ function setupMove(){
 // the shop moves the items panel up and covers the HP bar; mirror what the renderer does
 function applyShop(t){
   const on = !!(cur.shop && cur.shop.some(([a, b]) => t >= a && t < b));
-  if(on === window._inShop) return;
-  window._inShop = on;
+  const dead = !!(cur.dead && cur.dead.some(([a, b]) => t >= a && t < b));   // dead / spectating: no HP bar
+  const key = on + '|' + dead;
+  if(key === window._inShop) return;
+  window._inShop = key;
   const iv = $('#itv'), hpd = $('#hp'), spv = $('#spv');
   if(spv && spv.dataset.top) spv.style.top = (on ? spv.dataset.shopTop : spv.dataset.top) + 'px';
   if(iv && iv.dataset.top){ iv.style.top = (on ? iv.dataset.shopTop : iv.dataset.top) + 'px'; $('#items').classList.toggle('shop', on);
     ['#itv2','#itv3','#itv4'].map(q => $(q)).filter(Boolean).forEach(v2 => { if(on){ v2.currentTime = $('#vid').currentTime; if(!$('#vid').paused) v2.play().catch(()=>{}); } else v2.pause(); }); }
-  if(hpd && hpd.dataset.on) hpd.style.display = on ? 'none' : '';
+  if(hpd && hpd.dataset.on) hpd.style.display = on || dead ? 'none' : '';
 }
 
 // ---------- playback loop: skip cut parts, apply part volume, sync panels, captions ----------

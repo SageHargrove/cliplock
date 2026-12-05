@@ -360,12 +360,12 @@ def get_clip(name):
                 width=w, height=h, has_audio=has_audio, stack=shorts.stack_geometry(c, w, h, shorts.has_spikes_hud(c, p, meta["source"])),
                 hp={lay: shorts.hp_geometry(c, lay, w, h) for lay in ("crop", "stack")},
                 brand={lay: shorts.brand_geometry(c, lay, meta.get("title", "")) for lay in ("crop", "stack")},
-                shop=shorts.read_shop(p), spikes=shorts.has_spikes_hud(c, p, meta["source"]), kind=meta.get("kind", "short"), comp=meta.get("comp"), burn=bool(meta.get("burn")), speakers=meta.get("speakers") or [], srt_names=bool(meta.get("srt_names")),
+                shop=shorts.read_shop(p), dead=shorts.read_dead(p), spikes=shorts.has_spikes_hud(c, p, meta["source"]), kind=meta.get("kind", "short"), comp=meta.get("comp"), burn=bool(meta.get("burn")), speakers=meta.get("speakers") or [], srt_names=bool(meta.get("srt_names")),
                 suggest=json.loads((p / "suggest.json").read_text()) if (p / "suggest.json").exists() else [],
                 srt=str(shorts.output_path(c, name).with_suffix(".srt")), output_path=str(shorts.output_path(c, name)))
-    if info["shop"] is None and name not in busy_names():
+    if (info["shop"] is None or info["dead"] is None) and name not in busy_names():
         src = meta["source"]
-        add_job("shop check", name, lambda j: shorts.ensure_shop(c, p, src))
+        add_job("shop check", name, lambda j: (shorts.ensure_dead(c, p, src), shorts.ensure_shop(c, p, src)))
     return jsonify(info)
 
 

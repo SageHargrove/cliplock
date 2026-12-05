@@ -543,6 +543,63 @@ def ensure_shop(cfg, wd, src):
     return found if cfg.get("shop_detect", True) else []
 
 
+# the "Respawn in" box (red label + dark timer) sits at the bottom middle while you're dead or spectating
+DEAD_REGION = (0.42, 0.73, 0.16, 0.06)
+
+
+def detect_dead(cfg, src, fps=None):
+    """When you're dead (respawn timer showing). The HP bar overlay is hidden then: while spectating, the HP spot
+    shows someone else's frame or nothing, which made an awkward empty box."""
+    import numpy as np
+    dur = probe(cfg, src)[2]
+    fps = fps or (10 if dur < 150 else 2)
+    x, y, w, h = DEAD_REGION
+    W, H = 96, 24
+    vf = f"fps={fps},crop=iw*{w}:ih*{h}:iw*{x}:ih*{y},scale={W}:{H}"
+    r = subprocess.run([cfg["ffmpeg"], "-v", "error", "-i", str(src), "-an", "-sn", "-vf", vf, "-f", "rawvideo",
+                        "-pix_fmt", "rgb24", "-"], capture_output=True, **NOWIN)
+    n = len(r.stdout) // (W * H * 3)
+    if not n:
+        return []
+    a = np.frombuffer(r.stdout[:n * W * H * 3], np.uint8).reshape(n, H, W, 3).astype(np.int16)
+    R, G, B = a[..., 0], a[..., 1], a[..., 2]
+    red = ((R > 190) & (G < 130) & (B < 135) & (R - G > 90))[:, 5:19, 10:60].mean(axis=(1, 2))
+    dark = ((R < 70) & (G < 70) & (B < 70))[:, 5:19, 67:94].mean(axis=(1, 2))
+    hit = (red > 0.45) & (dark > 0.35)
+    runs, i = [], 0
+    while i < n:
+        if hit[i]:
+            j = i
+            while j + 1 < n and hit[j + 1]:
+                j += 1
+            runs.append([max(0.0, (i - 0.5) / fps), min(dur, (j + 1.5) / fps)])
+            i = j + 1
+        else:
+            i += 1
+    merged = []
+    for a_, b_ in runs:
+        if merged and a_ - merged[-1][1] < 1.0:   # an effect flashing over the box for a moment
+            merged[-1][1] = b_
+        else:
+            merged.append([a_, b_])
+    # a respawn timer lasts seconds; a short blip mid-clip is something red passing by (one cut off by the clip's
+    # start or end still counts)
+    return [[round(a_, 3), round(b_, 3)] for a_, b_ in merged if b_ - a_ >= 0.8 or a_ <= 0.2 or b_ >= dur - 0.2]
+
+
+def read_dead(wd):
+    p = Path(wd) / "dead.json"
+    return json.loads(p.read_text()) if p.exists() else None
+
+
+def ensure_dead(cfg, wd, src):
+    found = read_dead(wd)
+    if found is None:
+        found = [] if is_long(wd) else detect_dead(cfg, src)
+        (Path(wd) / "dead.json").write_text(json.dumps(found))
+    return found
+
+
 def remap_ranges(ranges, ks):
     """Source-time ranges -> output-time pieces, split wherever a cut falls inside them."""
     out = []
@@ -1291,11 +1348,13 @@ def hp_geometry(cfg, layout, w, h):
     return {"x": x, "y": y, "w": ow, "h": oh, "src": src}
 
 
-def layout_graph(cfg, layout, w, h, inp, shop=(), spikes=True):
-    """shop: output-time (start, end) pairs where the shop is open: HP bar hidden, items read from higher up."""
+def layout_graph(cfg, layout, w, h, inp, shop=(), spikes=True, dead=()):
+    """shop: output-time (start, end) pairs where the shop is open: HP bar hidden, items read from higher up.
+    dead: output-time pairs where you're dead or spectating: HP bar hidden."""
     hp = hp_geometry(cfg, layout, w, h)
     in_shop = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in shop)
-    hp_on = f":enable='not({in_shop})'" if in_shop else ""
+    no_hp = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in list(shop) + list(dead))
+    hp_on = f":enable='not({no_hp})'" if no_hp else ""
     hp_chain = []
     if hp:
         sx, sy, sw, sh = hp["src"]
@@ -1464,7 +1523,8 @@ def render(cfg, name, log=print):
         bg = None
     else:
         shop = remap_ranges(ensure_shop(cfg, wd, src), ks)
-        g += layout_graph(cfg, layout, w, h, "vc", shop, spikes=has_spikes_hud(cfg, wd, src))
+        dead = remap_ranges(ensure_dead(cfg, wd, src), ks)
+        g += layout_graph(cfg, layout, w, h, "vc", shop, spikes=has_spikes_hud(cfg, wd, src), dead=dead)
         bg = brand_geometry(cfg, layout, meta.get("title", ""))
     if bg and bg["logo"]:
         lg = bg["logo"]
@@ -1569,6 +1629,7 @@ def prep_one(cfg, clip, redo=False, log=print):
     save_meta(wd, meta)
     log(f"checking {clip.name} for shop screens")
     (wd / "shop2.json").write_text(json.dumps(detect_shop(cfg, clip)))
+    (wd / "dead.json").write_text(json.dumps(detect_dead(cfg, clip)))
     return name, True
 
 
