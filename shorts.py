@@ -34,7 +34,11 @@ DEFAULTS = {
     "max_words": 3,
     "long_max_words": 10,
     "players": ["Me"],
-    "game_tail": 60,      # seconds kept after a match ends (post-game stats)
+    "game_tail": 60,
+    "cam_dir": "",          # camera-only recordings (OBS Source Record); empty = library/1 recordings/cam
+    "cam_width": 420,       # facecam width on the 1080x1920 short
+    "cam_shape": "16:9",    # 16:9, 4:3 or 1:1 (the camera picture is cropped to this, centered)
+    "cam_offset": 0.0,      # seconds to nudge every clip's cam (+ = later in the cam recording)      # seconds kept after a match ends (post-game stats)
     # captions
     "caption_upper": True,
     "caption_font": "Arial Black",
@@ -518,6 +522,84 @@ def recorded_at(src):
         return Path(src).stat().st_mtime
     except OSError:
         return 0
+
+
+# ---------- facecam: a camera-only recording running alongside, matched to each clip by time ----------
+CAM_SHAPES = {"16:9": 16 / 9, "4:3": 4 / 3, "1:1": 1.0}
+_cam_cache = {}
+
+
+def cam_dir(cfg):
+    return Path(cfg.get("cam_dir") or Path(cfg["library"]) / LIB["rec"] / "cam")
+
+
+def cam_files(cfg):
+    """Camera recordings with the wall-clock time they cover. Start comes from the OBS-style name
+    (2026-12-06 12-00-00), else the file's creation time; a file still being recorded runs until its modified time."""
+    d, out = cam_dir(cfg), []
+    if not d.is_dir():
+        return out
+    for f in d.iterdir():
+        if f.suffix.lower() not in VIDEO_EXT:
+            continue
+        try:
+            st = f.stat()
+        except OSError:
+            continue
+        key = (str(f), st.st_mtime, st.st_size)
+        if key in _cam_cache:
+            out.append(_cam_cache[key])
+            continue
+        m = re.search(r"(\d{4})-(\d{2})-(\d{2})[ _T](\d{2})[-_.](\d{2})[-_.](\d{2})", f.stem)
+        start = (time.mktime(time.strptime("-".join(m.groups()), "%Y-%m-%d-%H-%M-%S")) if m
+                 else getattr(st, "st_birthtime", st.st_ctime))
+        w = h = dur = None
+        try:
+            w, h, dur, _ = probe(cfg, f)
+        except Exception:
+            pass
+        rec = {"path": str(f), "start": start, "end": start + dur if dur else st.st_mtime, "w": w, "h": h}
+        if dur:
+            _cam_cache[key] = rec
+        out.append(rec)
+    return out
+
+
+def find_cam(cfg, meta):
+    """The cam recording covering this clip, and where in it the clip starts. Statlocker names a clip by the moment it
+    was saved, which is the clip's end, so the clip starts that minus its length."""
+    if meta.get("kind") in ("long", "comp"):
+        return None
+    src = Path(meta["source"])
+    try:
+        dur = probe(cfg, src)[2]
+    except Exception:
+        return None
+    t0 = recorded_at(src) - dur + float(cfg.get("cam_offset") or 0) + float(meta.get("cam_offset") or 0)
+    for c in cam_files(cfg):
+        if c["w"] and c["start"] <= t0 and c["end"] >= t0 + 1:
+            return {**c, "off": round(t0 - c["start"], 3)}
+    return None
+
+
+def cam_geometry(cfg, layout, w, h, cw, ch):
+    """Where the facecam sits on the short, and the part of the camera picture it shows."""
+    ar = CAM_SHAPES.get(cfg.get("cam_shape"), 16 / 9)
+    ow = int(cfg.get("cam_width", 420)) // 2 * 2
+    oh = int(ow / ar) // 2 * 2
+    if cw / ch > ar:
+        sh, sw = ch // 2 * 2, int(ch * ar) // 2 * 2
+    else:
+        sw, sh = cw // 2 * 2, int(cw / ar) // 2 * 2
+    src = [(cw - sw) // 2, (ch - sh) // 2, sw, sh]
+    if layout == "stack":
+        x, y = 1080 - ow - 24, stack_geometry(cfg, w, h)["gy"] + 24
+    else:
+        x, y = 24, 880      # left side, level with the HP bar on the right: clear of the HUD, title and captions
+    drag = placed(cfg, layout).get("cam")
+    if drag:
+        x, y = int(drag[0]), int(drag[1])
+    return {"x": x, "y": y, "w": ow, "h": oh, "src": src}
 
 
 def has_spikes_hud(cfg, wd, src):
@@ -1481,7 +1563,7 @@ def stamp(wd, cfg=None):
     meta = load_meta(wd)
     meta.pop("rendered", None)
     style = {k: (cfg or load_cfg()).get(k) for k in DEFAULTS if k.startswith(("caption", "title", "speaker", "stack",
-                                                                               "items", "game", "hp", "brand", "shop", "positions", "spikes"))}
+                                                                               "items", "game", "hp", "brand", "shop", "positions", "spikes", "cam"))}
     blob = json.dumps([read_captions(wd), meta, style, read_shop(wd)], sort_keys=True).encode()
     return hashlib.sha1(blob).hexdigest()
 
@@ -1497,17 +1579,39 @@ def render(cfg, name, log=print):
     if not ks:
         raise ValueError("every part of the clip is cut, nothing to render")
     length = sum(g["e"] - g["s"] for g in ks)
-    caps = remap_captions([c for c in read_captions(wd) if c.get("on", True)], ks)
+    on_caps = [c for c in read_captions(wd) if c.get("on", True)]
+    caps = remap_captions(on_caps, ks)
     layout = meta.get("layout") or cfg["layout"]
     long = meta.get("kind") == "long"
+    # hook: a later moment plays first (hard cut), then the clip from its start, so the short loops cleanly
+    hk, hl = None, 0.0
+    if meta.get("hook") and not long:
+        hs = max(0.0, min(dur - 0.3, float(meta["hook"]["s"])))
+        hk = {"s": hs, "e": min(dur, hs + float(meta["hook"].get("len", 1.5))), "keep": True, "vol": 1.0}
+        hl = hk["e"] - hk["s"]
+        caps = remap_captions(on_caps, [hk]) + [{**c, "s": c["s"] + hl, "e": c["e"] + hl} for c in caps]
+        length += hl
+
+    def out_ranges(rs):   # source-time ranges -> output time, counting the hook in front
+        main = [(a + hl, b + hl) for a, b in remap_ranges(rs, ks)]
+        return (remap_ranges(rs, [hk]) if hk else []) + main
     if long:
         layout = "wide"
         (wd / "subs.ass").write_text(build_wide_ass(cfg, [], w, h), encoding="utf-8")   # raw game: no captions
     else:
         (wd / "subs.ass").write_text(build_ass(cfg, caps, meta.get("title", ""), length, layout), encoding="utf-8")
 
+    inputs = ["-i", str(src.resolve())]
     g = []
+    if hk:   # its own input: reusing input 0 for an earlier-in-the-output, later-in-the-file part drops frames
+        inputs += ["-ss", f"{hk['s']:.3f}", "-t", f"{hl:.3f}", "-i", str(src.resolve())]
+        ks = [hk] + ks
     for i, k in enumerate(ks):
+        if hk and i == 0:
+            g.append("[1:v]setpts=PTS-STARTPTS[v0]")
+            if has_audio:
+                g.append("[1:a:0]asetpts=PTS-STARTPTS[a0]")
+            continue
         g.append(f"[0:v]trim=start={k['s']:.3f}:end={k['e']:.3f},setpts=PTS-STARTPTS[v{i}]")
         if has_audio:
             g.append(f"[0:a:0]atrim=start={k['s']:.3f}:end={k['e']:.3f},asetpts=PTS-STARTPTS,"
@@ -1517,23 +1621,37 @@ def render(cfg, name, log=print):
         g.append("[ac0]loudnorm=I=-14:TP=-1.5:LRA=11[ac]" if meta.get("normalize") else "[ac0]anull[ac]")
     else:
         g.append("".join(f"[v{i}]" for i in range(len(ks))) + f"concat=n={len(ks)}:v=1:a=0[vc]")
-    inputs = ["-i", str(src.resolve())]
+    pre = "pre"
     if long:
         g.append("[vc]null[pre]")
         bg = None
     else:
-        shop = remap_ranges(ensure_shop(cfg, wd, src), ks)
-        dead = remap_ranges(ensure_dead(cfg, wd, src), ks)
+        shop = out_ranges(ensure_shop(cfg, wd, src))
+        dead = out_ranges(ensure_dead(cfg, wd, src))
         g += layout_graph(cfg, layout, w, h, "vc", shop, spikes=has_spikes_hud(cfg, wd, src), dead=dead)
         bg = brand_geometry(cfg, layout, meta.get("title", ""))
+        cam = find_cam(cfg, meta) if meta.get("cam", True) else None
+        if cam:   # each kept part (hook included) cut from the cam recording at the same moment, own input = fast seek
+            cg = cam_geometry(cfg, layout, w, h, cam["w"], cam["h"])
+            parts = []
+            for i, k in enumerate(ks):
+                ci = inputs.count("-i")
+                inputs += ["-ss", f"{max(0.0, k['s'] + cam['off']):.3f}", "-t", f"{k['e'] - k['s']:.3f}", "-i", cam["path"]]
+                g.append(f"[{ci}:v]setpts=PTS-STARTPTS[cm{i}]")
+                parts.append(f"[cm{i}]")
+            sx, sy, sw, sh = cg["src"]
+            g.append("".join(parts) + f"concat=n={len(parts)}:v=1:a=0,crop={sw}:{sh}:{sx}:{sy},scale={cg['w']}:{cg['h']},setsar=1[camv]")
+            g.append(f"[pre][camv]overlay={cg['x']}:{cg['y']}:eof_action=pass[precam]")
+            pre = "precam"
     if bg and bg["logo"]:
         lg = bg["logo"]
+        li = inputs.count("-i")
         inputs += ["-loop", "1", "-i", str(brand_logo_path(cfg))]
-        g.append(f"[1:v]scale={lg['w']}:{lg['h']},format=rgba[logo]")
-        g.append(f"[pre][logo]overlay={lg['x']}:{lg['y']}:shortest=1[pre2]")
+        g.append(f"[{li}:v]scale={lg['w']}:{lg['h']},format=rgba[logo]")
+        g.append(f"[{pre}][logo]overlay={lg['x']}:{lg['y']}:shortest=1[pre2]")
         g.append("[pre2]ass=subs.ass[v]")
     else:
-        g.append("[pre]ass=subs.ass[v]")
+        g.append(f"[{pre}]ass=subs.ass[v]")
 
     out = output_path(cfg, name)
     cmd = [cfg["ffmpeg"], "-y", "-v", "error"] + inputs + ["-filter_complex", ";".join(g), "-map", "[v]"]

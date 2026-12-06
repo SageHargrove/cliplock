@@ -83,7 +83,30 @@ def clip_info(c, name):
             "normalize": bool(meta.get("normalize")), "has_output": out.exists(),
             "up_to_date": rendered, "output": str(out), "mtime": (p / "clip.json").stat().st_mtime,
             "fav": bool(lm.get("fav")), "label": lm.get("label") or "", "long": meta.get("kind") == "long",
-            "comp": meta.get("kind") == "comp"}
+            "comp": meta.get("kind") == "comp", "thumb_t": thumb_time(c, meta)}
+
+
+def cam_geo(c, meta, w, h):
+    cam = shorts.find_cam(c, meta)
+    return {lay: shorts.cam_geometry(c, lay, w, h, cam["w"], cam["h"]) for lay in ("crop", "stack")} if cam else None
+
+
+def cam_info(c, meta):
+    cam = shorts.find_cam(c, meta)
+    return {"off": cam["off"], "w": cam["w"], "h": cam["h"], "file": Path(cam["path"]).name} if cam else None
+
+
+def thumb_time(c, meta):
+    """A frame from the middle of the part you kept, for the library card."""
+    try:
+        dur = shorts.probe(c, Path(meta["source"]))[2]
+        ks = shorts.kept(shorts.segments_of(meta, dur))
+        if meta.get("kind") == "long":
+            return round(min(dur / 2, 300.0), 1)
+        g = ks[0] if ks else {"s": 0.0, "e": dur}
+        return round((g["s"] + g["e"]) / 2, 1)
+    except Exception:
+        return 1.0
 
 
 def busy_names():
@@ -359,8 +382,10 @@ def get_clip(name):
     info.update(captions=shorts.read_captions(p), segments=shorts.segments_of(meta, dur), duration=dur,
                 width=w, height=h, has_audio=has_audio, stack=shorts.stack_geometry(c, w, h, shorts.has_spikes_hud(c, p, meta["source"])),
                 hp={lay: shorts.hp_geometry(c, lay, w, h) for lay in ("crop", "stack")},
+                camgeo=cam_geo(c, meta, w, h),
                 brand={lay: shorts.brand_geometry(c, lay, meta.get("title", "")) for lay in ("crop", "stack")},
-                shop=shorts.read_shop(p), dead=shorts.read_dead(p), spikes=shorts.has_spikes_hud(c, p, meta["source"]), kind=meta.get("kind", "short"), comp=meta.get("comp"), burn=bool(meta.get("burn")), speakers=meta.get("speakers") or [], srt_names=bool(meta.get("srt_names")),
+                shop=shorts.read_shop(p), dead=shorts.read_dead(p), spikes=shorts.has_spikes_hud(c, p, meta["source"]), kind=meta.get("kind", "short"), comp=meta.get("comp"), burn=bool(meta.get("burn")), hook=meta.get("hook"), cam=cam_info(c, meta),
+                cam_on=meta.get("cam", True), cam_offset=float(meta.get("cam_offset") or 0), speakers=meta.get("speakers") or [], srt_names=bool(meta.get("srt_names")),
                 suggest=json.loads((p / "suggest.json").read_text()) if (p / "suggest.json").exists() else [],
                 srt=str(shorts.output_path(c, name).with_suffix(".srt")), output_path=str(shorts.output_path(c, name)))
     if (info["shop"] is None or info["dead"] is None) and name not in busy_names():
@@ -389,6 +414,16 @@ def save_clip(name):
         meta["speakers"] = [str(x).strip()[:40] for x in b["speakers"]][:30]
     if "suggest" in b:   # suggestions the user dismissed or applied are dropped from the list
         (p / "suggest.json").write_text(json.dumps([[float(x), float(y)] for x, y in b["suggest"]]))
+    if "cam" in b:
+        meta["cam"] = bool(b["cam"])
+    if "cam_offset" in b:
+        meta["cam_offset"] = round(max(-30.0, min(30.0, float(b["cam_offset"] or 0))), 2)
+    if "hook" in b:   # a later moment played first so the short loops: {"s": source time, "len": seconds}
+        hk = b["hook"]
+        if hk:
+            meta["hook"] = {"s": round(max(0.0, float(hk["s"])), 3), "len": round(max(0.3, min(6.0, float(hk.get("len", 1.5)))), 2)}
+        else:
+            meta.pop("hook", None)
     if "segments" in b:
         segs = sorted(({"s": round(float(g["s"]), 3), "e": round(float(g["e"]), 3), "keep": bool(g.get("keep", True)),
                         "vol": round(max(0.0, min(4.0, float(g.get("vol", 1)))), 2)} for g in b["segments"]),
@@ -410,7 +445,8 @@ def clip_geometry(name):
     meta = shorts.load_meta(p)
     w, h, _, _ = shorts.probe(c, meta["source"])
     title = request.args.get("title", meta.get("title", ""))
-    return jsonify({"stack": shorts.stack_geometry(c, w, h, shorts.has_spikes_hud(c, p, meta["source"])),
+    return jsonify({"camgeo": cam_geo(c, meta, w, h),
+                    "stack": shorts.stack_geometry(c, w, h, shorts.has_spikes_hud(c, p, meta["source"])),
                     "hp": {lay: shorts.hp_geometry(c, lay, w, h) for lay in ("crop", "stack")},
                     "brand": {lay: shorts.brand_geometry(c, lay, title) for lay in ("crop", "stack")}})
 
@@ -625,6 +661,14 @@ def media_source(name):
     return send_file(shorts.load_meta(wd(name))["source"], conditional=True, max_age=0)
 
 
+@app.get("/media/cam/<name>")
+def media_cam(name):
+    cam = shorts.find_cam(cfg(), shorts.load_meta(wd(name)))
+    if not cam:
+        abort(404)
+    return send_file(cam["path"], conditional=True, max_age=0)
+
+
 @app.get("/media/output/<name>")
 def media_output(name):
     out = shorts.output_path(cfg(), name)
@@ -659,7 +703,7 @@ def set_config():
     allowed = {"inbox", "layout", "whisper_model", "max_words", "caption_upper", "caption_font", "caption_size",
                "speaker_colors", "caption_highlight", "caption_outline", "caption_outline_w", "caption_y",
                "title_font", "title_size", "title_color", "title_outline", "stack_bg", "items_rect", "items_fit", "hp_rect", "hp_height", "hp_layouts",
-               "brand_enabled", "brand_text", "brand_size", "brand_pos", "hp_side", "shop_detect", "positions", "title_italic", "shop_items_dy", "shop_bands", "shop_bands_old", "spikes_rect", "spikes_shop_dy", "title_y_crop", "title_fade", "looks", "look", "saved", "recordings", "clip_len", "players", "game_tail", "library"}
+               "brand_enabled", "brand_text", "brand_size", "brand_pos", "hp_side", "shop_detect", "positions", "title_italic", "shop_items_dy", "shop_bands", "shop_bands_old", "spikes_rect", "spikes_shop_dy", "title_y_crop", "title_fade", "looks", "look", "saved", "recordings", "clip_len", "players", "game_tail", "library", "cam_dir", "cam_width", "cam_shape", "cam_offset"}
     shorts.save_cfg({k: v for k, v in b.items() if k in allowed})
     return jsonify(cfg())
 

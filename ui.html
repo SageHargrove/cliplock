@@ -31,6 +31,36 @@
   .clip.sel { border-color:var(--acc); }
   #list { display:flex; flex-direction:column; gap:6px; }
   .clip { position:relative; padding-left:34px; }
+  .clip .th { display:none; }
+  /* library: the clip list is its own full-width screen; opening a clip gives the editor the whole window */
+  .wrap.lib main { display:none; }
+  .wrap.lib aside { width:auto; flex:1; border-right:none; padding:16px 20px; }
+  .wrap.lib #list { display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:12px; align-content:start; }
+  .wrap.lib .clip { padding:8px; }
+  .wrap.lib .clip .th { display:block; width:100%; aspect-ratio:16/9; object-fit:cover; border-radius:6px; background:#000; margin-bottom:6px; }
+  .wrap.lib .clip .ck { left:14px; top:14px; z-index:2; width:18px; height:18px; }
+  .wrap.lib .lfilt { max-width:420px; }
+  .wrap.lib .bulk { max-width:720px; }
+  .libhead { display:flex; align-items:baseline; gap:10px; margin-bottom:8px; }
+  .libhead h2 { margin:0; font-size:18px; }
+  .wrap:not(.lib) .libhead { display:none; }
+  .wrap.edit aside { display:none; }
+  .edtop { display:flex; align-items:center; gap:8px; margin-bottom:12px; }
+  .edtop b { font-size:15px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #ctxMenu { position:fixed; z-index:40; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:5px; display:flex; flex-direction:column; gap:2px; min-width:190px; box-shadow:0 6px 20px #0008; }
+  #ctxMenu button { text-align:left; padding:5px 10px; font-size:13px; border:none; background:none; }
+  #ctxMenu button:hover { background:#2b2e34; }
+  #ctxMenu button.danger { color:#ff7b7b; }
+  #ctxMenu input { padding:5px 7px; font-size:13px; margin:2px; }
+  .card.collapsed > :not(h3) { display:none !important; }
+  .card h3.fold { cursor:pointer; user-select:none; }
+  .card h3.fold::before { content:'▾ '; color:var(--dim); }
+  .card.collapsed h3.fold::before { content:'▸ '; }
+  .tw { display:flex; gap:2px; align-items:center; }
+  .tw input { width:64px; min-width:0; }
+  .tw button { padding:0 4px !important; height:26px; font-size:11px !important; color:var(--dim); }
+  .hookmark { position:absolute; top:18px; bottom:4px; background:rgba(255,196,0,.28); border:2px solid #ffc400; border-radius:4px; z-index:3; pointer-events:none; }
+  .hookmark b { position:absolute; top:-2px; left:3px; font-size:10px; color:#ffc400; }
   .clip .ck { position:absolute; left:10px; top:11px; width:16px; height:16px; accent-color:var(--acc); cursor:pointer; }
   .clip.picked { background:#2a2414; }
   .clip .star { color:#f5c542; margin-right:4px; }
@@ -64,6 +94,7 @@
   .panel > video { inset:0; width:100%; height:100%; object-fit:cover; }
   #items > video, #hp > video { object-fit:fill; inset:auto; }
   #hp { z-index:2; }
+  #camp { z-index:3; border-radius:6px; } #camp video { position:absolute; }
   .band { position:absolute; left:0; right:0; top:0; overflow:hidden; display:none; z-index:1; }
   #items.shop .band { display:block; }
   #spikes > video { position:absolute; object-fit:fill; max-width:none; max-height:none; }
@@ -80,7 +111,7 @@
   .ttl { left:50%; right:auto; width:92%; transform:translateX(-50%); }
   .ttl.straight { font-style:normal; }
   .cap { left:50%; right:auto; width:92%; transform:translate(-50%,-50%); }
-  .phone.moving .ov, .phone.moving .brand, .phone.moving #hp { pointer-events:auto; cursor:move; outline:2px dashed rgba(240,200,90,.9); outline-offset:2px; }
+  .phone.moving .ov, .phone.moving .brand, .phone.moving #hp, .phone.moving #camp { pointer-events:auto; cursor:move; outline:2px dashed rgba(240,200,90,.9); outline-offset:2px; }
   .phone.moving .pctl { display:none; }
   .ph-ghost { opacity:.45; }
   .savedrow { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-bottom:10px; padding-bottom:8px; border-bottom:1px dashed var(--line); }
@@ -186,7 +217,7 @@
   .hint { background:#2a2414; border:1px solid #5a4720; color:#f0d89a; border-radius:8px; padding:8px 10px; font-size:12.5px; margin-bottom:8px; }
   /* captions */
   .caps { max-height:52vh; overflow-y:auto; overflow-x:hidden; display:flex; flex-direction:column; gap:3px; position:relative; }
-  .crow { display:grid; grid-template-columns:20px 24px 72px 72px minmax(0,1fr) 24px; gap:4px; align-items:center; padding:3px 3px 5px; border-radius:6px; border-bottom:1px solid #ffffff0d; }
+  .crow { display:grid; grid-template-columns:20px 24px auto auto minmax(0,1fr) 24px; gap:4px; align-items:center; padding:3px 3px 5px; border-radius:6px; border-bottom:1px solid #ffffff0d; }
   .crow .who { justify-self:start; }
   .crow textarea { grid-column:2 / -1; grid-row:2; }
   .crow > button:last-child { grid-column:6; grid-row:1; }
@@ -241,7 +272,7 @@
   <button class="primary" id="scanBtn">Pick clips</button>
   <button id="gameBtn" title="Pull a full match out of a stream recording, to clip moments from it for compilations">Pick game</button>
   <button id="compBtn" title="Stitch moments from your clips and games into one short">Compilations</button>
-  <input id="importPath" placeholder="or paste a video/folder path" style="width:240px">
+  <input id="importPath" placeholder="or paste a video/folder path" style="width:clamp(120px, 16vw, 240px)">
   <button id="importBtn">Add</button>
   <label class="drop" id="drop">drop videos here <input type="file" id="fileIn" accept="video/*" multiple hidden></label>
   <div class="spacer"></div>
@@ -249,8 +280,8 @@
   <button id="openOut" title="Videos/cliplock: recordings, games, and everything ready to upload">Open video folder</button>
   <button id="settingsBtn">Settings</button>
 </header>
-<div class="wrap">
-  <aside><div id="listHead"></div><div id="list"></div></aside>
+<div class="wrap lib">
+  <aside><div class="libhead"><h2>Clips</h2><span class="dim" id="libCount"></span><span class="dim" style="margin-left:auto">click to edit · right-click for more</span></div><div id="listHead"></div><div id="list"></div></aside>
   <main id="main"><div class="empty">Add a clip to get started: scan your clip folder, paste a path, or drop a video on the box up top.</div></main>
 </div>
 
@@ -325,6 +356,10 @@
   <div class="row"><label>Clip folder</label><input class="grow" id="sInbox" placeholder="C:/Users/you/Videos/Statlocker/clips"></div>
   <div class="row"><label>Video folder</label><input class="grow" id="sLib" placeholder="C:/Users/you/Videos/cliplock"><span class="dim">recordings, games and ready-to-upload videos</span></div>
   <div class="row"><label>Recordings</label><input class="grow" id="sRec" placeholder="where OBS saves full recordings (empty = Video folder/1 recordings)"></div>
+  <div class="row"><label>Cam folder</label><input class="grow" id="sCamDir" placeholder="camera-only recordings (empty = Video folder/1 recordings/cam)"></div>
+  <div class="row"><label>Facecam</label><span class="dim">width</span><input type="number" id="sCamW" min="160" max="1080" step="10">
+    <span class="dim">shape</span><select id="sCamShape"><option>16:9</option><option>4:3</option><option>1:1</option></select>
+    <span class="dim">sync</span><input type="number" id="sCamOff" step="0.1" style="width:66px"><span class="dim">s, for every clip</span></div>
   <div class="row"><label>After a game</label><input type="number" id="sTail" min="0" max="600" step="5"><span class="dim">seconds kept after the match ends, for the post-game stats</span></div>
   <div class="row"><label>New clips</label>
     <select id="sLayout"><option value="crop">Full screen (crop)</option><option value="stack">Stack (title + gameplay + items)</option></select>
@@ -440,6 +475,7 @@ function renderListHead(){
 }
 function renderList(){
   const l = $('#list');
+  if($('#libCount')) $('#libCount').textContent = S && S.clips.length ? `${S.clips.length}` : '';
   if(!$('#bkName') || !document.activeElement || document.activeElement.id !== 'bkName') renderListHead();
   const working = S.working || [];
   // added but still waiting for / going through transcription: show them so they don't seem lost
@@ -452,12 +488,54 @@ function renderList(){
   for(const c of list){
     const [cls, label] = S.busy.includes(c.name) ? ['busy','working...'] : c.long ? ['','game'] : c.up_to_date ? ['ok','rendered'] : c.has_output ? ['old','edited since render'] : ['','ready to edit'];
     const el = document.createElement('div'); el.className = 'clip' + (cur && cur.name===c.name ? ' sel' : '') + (listSel.has(c.name) ? ' picked' : '');
-    el.innerHTML = `<input type="checkbox" class="ck" ${listSel.has(c.name) ? 'checked' : ''} title="Select">
+    el.innerHTML = `<img class="th" loading="lazy" alt="" src="/media/thumb/${encodeURIComponent(c.name)}?t=${c.thumb_t ?? 1}"><input type="checkbox" class="ck" ${listSel.has(c.name) ? 'checked' : ''} title="Select">
       <div class="n">${c.fav ? '<span class="star">★</span>' : ''}${c.long ? '<span class="dim" title="full game (source for compilations)">▭ </span>' : ''}${c.comp ? '<span class="dim" title="compilation">⧉ </span>' : ''}${esc(c.label || c.name)}</div>${c.label ? `<div class="sub">${esc(c.name)}</div>` : ''}<span class="badge ${cls}">${label}</span>`;
     el.querySelector('.ck').onclick = e => { e.stopPropagation(); e.target.checked ? listSel.add(c.name) : listSel.delete(c.name); renderListHead(); el.classList.toggle('picked', e.target.checked); };
     el.onclick = () => openClip(c.name);
+    el.oncontextmenu = e => { e.preventDefault(); clipMenu(c, e.clientX, e.clientY); };
     l.appendChild(el);
   }
+}
+
+// right-click a clip: the usual actions without ticking boxes
+function clipMenu(c, x, y){
+  document.querySelector('#ctxMenu')?.remove();
+  const m = document.createElement('div'); m.id = 'ctxMenu';
+  m.innerHTML = `<button data-a="open">Open</button><button data-a="rename">Rename…</button>
+    <button data-a="fav">${c.fav ? '☆ Unfavorite' : '★ Favorite'}</button><button data-a="render">Render</button>
+    <button data-a="comp">+ Compilation</button>${c.has_output ? '<button data-a="reveal">📂 Show file</button>' : ''}<button data-a="remove" class="danger">Remove</button>`;
+  document.body.appendChild(m);
+  m.style.left = Math.min(x, innerWidth - 200) + 'px'; m.style.top = Math.min(y, innerHeight - m.offsetHeight - 8) + 'px';
+  const close = () => { m.remove(); document.removeEventListener('pointerdown', out, true); };
+  const out = e => { if(!m.contains(e.target)) close(); };
+  setTimeout(() => document.addEventListener('pointerdown', out, true), 0);
+  const go = (action, extra = {}) => post('/api/clips/bulk', {action, names:[c.name], ...extra});
+  m.querySelectorAll('button').forEach(b => b.onclick = async () => {
+    const a = b.dataset.a;
+    if(a === 'rename'){
+      m.innerHTML = `<input placeholder="name shown in the list" value="${esc(c.label || c.name)}">`;
+      const inp = m.querySelector('input'); inp.focus(); inp.select();
+      inp.onkeydown = async e => { e.stopPropagation(); if(e.key === 'Escape') close();
+        if(e.key === 'Enter'){ await go('rename', {label: inp.value.trim() === c.name ? '' : inp.value.trim()}); close(); toast('Renamed'); refresh(); } };
+      return;
+    }
+    close();
+    if(a === 'open') return openClip(c.name);
+    if(a === 'fav'){ await go(c.fav ? 'unfav' : 'fav'); return refresh(); }
+    if(a === 'render'){ if(cur && cur.name === c.name && dirty) await save(); await go('render'); toast('Rendering...'); return refresh(); }
+    if(a === 'comp') return openClipThis({clips:[c.name]});
+    if(a === 'reveal'){ const r = await post(`/api/reveal/${encodeURIComponent(c.name)}`); if(r.error) toast(r.error); return; }
+    if(a === 'remove'){ const r = await go('remove'); if(cur && r.done.includes(c.name)){ cur = null; dirty = false; renderMain(); } removedToast(r.done); refresh(); }
+  });
+}
+function setMode(){ const w = document.querySelector('.wrap'); w.classList.toggle('lib', !cur); w.classList.toggle('edit', !!cur); }
+function goLibrary(){
+  if(dirty && cur && !confirm('You have unsaved changes. Discard them?')) return;
+  $('#vid')?.pause(); cur = null; dirty = false; renderMain(); renderList();
+}
+function stepClip(d){
+  const list = shownClips(), i = list.findIndex(c => c.name === cur?.name);
+  const nx = list[i + d]; if(nx) openClip(nx.name);
 }
 
 // ---------- adding clips ----------
@@ -528,8 +606,12 @@ const enc = () => encodeURIComponent(cur.name);
 
 function renderMain(){
   const m = $('#main');
-  if(!cur){ m.innerHTML = '<div class="empty">Pick a clip on the left.</div>'; return; }
+  setMode();
+  if(!cur){ m.innerHTML = ''; return; }
   m.innerHTML = `
+  <div class="edtop"><button id="backLib" title="Back to all clips (Esc)">← Clips</button>
+    <button id="prevClip" title="Previous clip">‹</button><button id="nextClip" title="Next clip">›</button>
+    <b>${esc((S?.clips.find(c => c.name === cur.name)?.label) || cur.name)}</b></div>
   <div class="editor">
     <div class="col-prev">
       <div class="tabs"><button id="tSrc">Edit preview</button><button id="tOut">Rendered short</button>
@@ -541,6 +623,7 @@ function renderMain(){
         <div class="panel" id="items" style="display:none"><video id="itv" muted playsinline preload="auto"></video><div class="band" id="items2"><video id="itv2" muted playsinline preload="auto"></video></div><div class="band" id="items3"><video id="itv3" muted playsinline preload="auto"></video></div><div class="band" id="items4"><video id="itv4" muted playsinline preload="auto"></video></div></div>
         <div class="panel" id="spikes" style="display:none"><video id="spv" muted playsinline preload="auto"></video></div>
         <div class="panel" id="hp" style="display:none"><video id="hpv" muted playsinline preload="auto"></video></div>
+        <div class="panel" id="camp" style="display:none"><video id="camv" muted playsinline preload="auto"></video></div>
         <div class="ov ttl" id="ttl"></div>
         <div id="brand" class="brand"><img id="brandImg" alt=""><span id="brandTxt"></span></div>
         <div class="ov cap" id="cap"></div>
@@ -562,6 +645,9 @@ function renderMain(){
         <div class="row"><label>Title</label><input class="grow" id="title" placeholder="top text, leave empty for none"></div>
         <div class="row"><label>Layout</label><select id="layout"><option value="crop">Full screen (crop)</option><option value="stack">Stack (title + gameplay + items)</option></select>
           <label style="width:auto;margin-left:8px"><input type="checkbox" id="norm"> Even out loudness</label>
+          <span id="camWrap" style="display:none;margin-left:8px" title="Your camera from the cam-only recording, matched to this clip by time">
+            <label style="width:auto"><input type="checkbox" id="camOn"> Facecam</label>
+            <span class="dim">sync</span><input type="number" id="camOff" step="0.1" min="-30" max="30" style="width:66px" title="Nudge the cam if it's ahead or behind: + shows later cam footage"><span class="dim">s</span></span>
           <label style="width:auto;margin-left:8px" id="spkWrap" title="Gun / spirit / health spikes beside the items (stack layout, keep icon shape). Set automatically by when the clip was recorded."><input type="checkbox" id="spkOn"> Spikes panel</label></div>
         <div class="row" id="longRow" style="display:none"><span class="dim">Full game. Trim it with the timeline (Q / W cut left / right of the playhead, Ctrl+B splits) and render a clean copy for YouTube, or press ✂ Clip this (C) to send a moment to a compilation, which gets captions when it's built. The untouched game file is in 2 games; renders go to 3 ready to upload.</span></div>
         <div class="row" id="compRow" style="display:none"><span class="dim" id="compInfo"></span><button id="compEdit">Edit moments</button></div>
@@ -615,7 +701,7 @@ function renderMain(){
           <div class="dim">The HP bar shows on full screen shorts (stack already has the game's own). Drag it with Move things. Shop moments show as orange marks on the timeline. Item and HP box positions are under Settings &gt; Screen regions.</div>
         </div>
       </div>
-      <div class="card" id="capCard"><h3>Captions <span class="dim">times match the player · click a name to change who's talking (Alt+1-9 while typing) · Enter = next line</span></h3>
+      <div class="card" id="capCard"><h3 class="fold" id="capFold" title="Click to fold away while you edit the timeline">Captions <span class="dim">times match the player · click a name to change who's talking (Alt+1-9 while typing) · Enter = next line</span></h3>
         <div id="typeBar"><select id="typeWho" title="who you're typing for (Tab switches)"></select>
           <input id="typeIn" placeholder="Type what you hear, Enter to add" title="Enter adds the line, Esc cancels, Alt+← replays 3s, Tab switches who" autocomplete="off" spellcheck="true">
           <label class="dim" style="width:auto"><input type="checkbox" id="typePause" checked> pause while I type</label></div>
@@ -638,6 +724,9 @@ function renderMain(){
           <button id="mergeBtn" title="Join the selected parts back into one, or the selected part with the next one (M)">Merge <span class="k">M</span></button></div>
         <div class="grp"><button id="zoomOut" title="Zoom out (Ctrl -)">−</button><button id="zoomFit" title="Fit to window (Shift+Z)">Fit</button><button id="zoomIn" title="Zoom in (Ctrl +)">+</button>
           <button id="snapBtn" title="Snap handles and cuts to the playhead and caption edges">🧲 Snap</button></div>
+        <div class="grp" id="hookGrp"><button id="hookBtn" title="Hook (H): play this moment first, then the clip from the start, so the short loops cleanly">⚡ Hook here <span class="k">H</span></button>
+          <input type="number" id="hookLen" min="0.5" max="5" step="0.5" style="width:56px" title="hook length in seconds">
+          <button id="hookPlay" title="Preview the hook">▶</button><button id="hookDel" title="Remove the hook">✕</button></div>
       </div>
       <div class="tlscroll" id="tlscroll"><div class="tl" id="tl"></div></div>
       <div class="tlfoot">
@@ -649,8 +738,21 @@ function renderMain(){
       <div class="dim" style="margin-top:6px"><kbd>Space</kbd> play · <kbd>←</kbd><kbd>→</kbd> 1s (Shift 0.1s) · <kbd>↑</kbd><kbd>↓</kbd> jump to previous/next cut · drag the white handles to fine-tune a cut</div>
     </div>
   </div>`;
+  $('#hookGrp').style.display = cur.kind === 'long' ? 'none' : '';
+  const hookLen = () => Math.max(0.5, Math.min(5, +$('#hookLen').value || 1.5));
+  $('#hookBtn').onclick = () => setHook();
+  $('#hookLen').onchange = () => { try { localStorage.setItem('hookLen', hookLen()); } catch(e){} if(cur.hook){ cur.hook = {...cur.hook, len:hookLen()}; markDirty(); renderTimeline(); } };
+  $('#hookDel').onclick = () => { cur.hook = null; markDirty(); renderTimeline(); };
+  $('#hookPlay').onclick = () => { if(!cur.hook) return; const v = $('#vid'); seek(cur.hook.s); ensureAudio(); v.play(); clearTimeout(window._hk);
+    window._hk = setTimeout(() => v.pause(), cur.hook.len * 1000); };
+  window.setHook = () => { cur.hook = {s:+$('#vid').currentTime.toFixed(2), len:hookLen()}; markDirty(); renderTimeline(); toast('Hook set: this plays first, then the clip from the start'); };
+  $('#backLib').onclick = goLibrary; $('#prevClip').onclick = () => stepClip(-1); $('#nextClip').onclick = () => stepClip(1);
   $('#title').value = cur.title || ''; $('#layout').value = cur.layout || cfg.layout; $('#norm').checked = !!cur.normalize; $('#spkOn').checked = !!cur.spikes;
   $('#spkWrap').style.display = cur.kind === 'long' ? 'none' : '';
+  $('#camWrap').style.display = cur.cam ? '' : 'none';
+  $('#camOn').checked = cur.cam_on !== false; $('#camOff').value = cur.cam_offset || 0;
+  $('#camOn').onchange = () => { markDirty(); applyLayout(); };
+  $('#camOff').oninput = () => markDirty();
   $('#spkOn').onchange = async () => { await post(`/api/clip/${enc()}`, {spikes: $('#spkOn').checked}); cur.spikes = $('#spkOn').checked; await refreshGeometry(); refresh(); };
   $('#title').oninput = () => { markDirty('title'); updateOverlay(); clearTimeout(window._tg); window._tg = setTimeout(refreshGeometry, 350); };
   $('#layout').onchange = () => { markDirty(); applyLayout(); fillBrandPos(); refreshGeometry(); };
@@ -670,6 +772,9 @@ function renderMain(){
   $('#addCap').onclick = () => { v.pause(); const c = placeCaption(v.currentTime, 1.5, lastSpk); c.t = ''; caps.push(c); sortCaps(); markDirty(); renderCaps(); focusCap(caps.indexOf(c)); };
   $('#typeBtn').onclick = () => toggleType();
   bindType(); bindFileButtons();
+  const fold = () => { let on = false; try { on = localStorage.getItem('capsFolded') === '1'; } catch(e){} $('#capCard').classList.toggle('collapsed', on); };
+  fold(); $('#capFold').onclick = e => { if(e.target.closest('input,button,select')) return; const on = !$('#capCard').classList.contains('collapsed');
+    try { localStorage.setItem('capsFolded', on ? '1' : '0'); } catch(err){} fold(); };
   $('#splitCap').onclick = splitCaption;
   $('#allOn').onclick = () => { caps.forEach(c => c.on = true); markDirty(); renderCaps(); renderTimeline(); };
   $('#allOff').onclick = () => { caps.forEach(c => c.on = false); markDirty(); renderCaps(); renderTimeline(); };
@@ -833,6 +938,13 @@ function applyLayout(){
     Object.assign(hv.style, {width:(cur.width*zx)+'px', height:(cur.height*zy)+'px', left:(-sx*zx)+'px', top:(-sy*zy)+'px'});
   } else hpd.style.display = 'none';
   hpd.dataset.on = hp ? '1' : ''; window._inShop = null;
+  const cg = cur.cam && cur.camgeo && cur.camgeo[layout] && $('#camOn')?.checked, cp = $('#camp');
+  if(cg){
+    const g2 = cur.camgeo[layout], [sx, sy, sw, sh] = g2.src, cv = $('#camv'), zx = (g2.w*k) / sw, zy = (g2.h*k) / sh;
+    Object.assign(cp.style, {display:'', left:(g2.x*k)+'px', top:(g2.y*k)+'px', width:(g2.w*k)+'px', height:(g2.h*k)+'px'});
+    Object.assign(cv.style, {position:'absolute', width:(cur.cam.w*zx)+'px', height:(cur.cam.h*zy)+'px', left:(-sx*zx)+'px', top:(-sy*zy)+'px'});
+    if(!cv.src) cv.src = `/media/cam/${enc()}`;
+  } else cp.style.display = 'none';
   const v = $('#vid'); slaves().forEach(x => { x.currentTime = v.currentTime; if(!v.paused) x.play().catch(()=>{}); });
   updateOverlay();
 }
@@ -947,6 +1059,8 @@ function renderTimeline(){
       ${g.keep ? `<div class="volbar" style="height:${Math.min(100, (g.vol??1)/3*100)}%"></div>` : ''}</div>`).join('');
   if(activeEdge != null && activeEdge >= segs.length - 1) activeEdge = null;
   html += segs.slice(0, -1).map((g, i) => `<div class="handle${i === activeEdge ? ' active' : ''}" data-i="${i}" data-t="${edgeLabel(g.e)}" title="drag to move this cut, or click it and use ← → (Shift = one frame)" style="left:${pct(g.e)}"></div>`).join('');
+  if(cur.hook) html += `<div class="hookmark" style="left:${pct(cur.hook.s)};width:${pct(Math.min(D - cur.hook.s, cur.hook.len))}"><b>HOOK</b></div>`;
+  if($('#hookDel')){ $('#hookDel').disabled = $('#hookPlay').disabled = !cur.hook; $('#hookLen').value = cur.hook ? cur.hook.len : (+localStorage.getItem('hookLen') || 1.5); }
   if(cur.shop && cur.shop.length)
     html += `<div class="shopmarks">${cur.shop.map(([a, b]) => `<i style="left:${pct(a)};width:${pct(b-a)}" title="shop open: HP bar hidden, items read from higher up"></i>`).join('')}</div>`;
   html += `<div class="capmarks">${caps.filter(c => c.on !== false).map(c => `<i style="left:${pct(c.s)};width:${pct(Math.max(0.05, c.e-c.s))}"></i>`).join('')}</div>`;
@@ -1038,10 +1152,15 @@ function renderCaps(){
   const rowFor = (c, i) => {
     const r = document.createElement('div'); r.className = 'crow'; r.dataset.i = i;
     r.classList.toggle('off', c.on === false);
-    r.innerHTML = `<input type="checkbox" title="show this caption on the video" ${c.on === false ? '' : 'checked'}><button title="play from here">▶</button><input value="${capClock(c.s)}" title="start (player time, m:ss.xx)"><input value="${capClock(c.e)}" title="end (player time)">
+    r.innerHTML = `<input type="checkbox" title="show this caption on the video" ${c.on === false ? '' : 'checked'}><button title="play from here">▶</button><span class="tw"><input value="${capClock(c.s)}" title="start (player time, m:ss.xx)"><button title="Start here: set the start to the playhead (Ctrl+[ while typing)">⏱</button></span><span class="tw"><input value="${capClock(c.e)}" title="end (player time)"><button title="End here: set the end to the playhead (Ctrl+] while typing)">⏱</button></span>
       <button class="who" title="who's talking: click to pick or name them">${cur.kind === 'long' ? '' : `<i style="background:${spkColor(c.spk||0)}"></i>`}${esc(spkName(c.spk||0))}</button>
       <textarea rows="1" spellcheck="true" placeholder="type the line">${esc(c.t)}</textarea><button title="delete">✕</button>`;
-    const [cb, pb, si, ei, sb, ti, db] = r.children;
+    const [cb, pb, , , sb, ti, db] = r.children;
+    const [si, ei] = r.querySelectorAll('.tw input'), [sNow, eNow] = r.querySelectorAll('.tw button');
+    const setNow = which => { const t = +$('#vid').currentTime.toFixed(2);
+      if(which === 's'){ c.s = t; if(c.e <= c.s) c.e = +(t + 0.8).toFixed(2); } else { if(t <= c.s){ toast('End has to be after the start'); return; } c.e = t; }
+      si.value = capClock(c.s); ei.value = capClock(c.e); markDirty(); renderTimeline(); };
+    sNow.onclick = () => setNow('s'); eNow.onclick = () => setNow('e');
     cb.onchange = () => { c.on = cb.checked; r.classList.toggle('off', !c.on); markDirty(); renderTimeline(); };
     pb.onclick = () => { seek(c.s); ensureAudio(); $('#vid').play(); };
     si.onchange = () => { const t = parseClock(si.value); if(t != null){ c.s = t; if(c.e <= c.s) c.e = +(c.s + 0.8).toFixed(2); markDirty(); } si.value = capClock(c.s); ei.value = capClock(c.e); };
@@ -1051,13 +1170,14 @@ function renderCaps(){
     const fit = () => { ti.style.height = 'auto'; ti.style.height = ti.scrollHeight + 'px'; };
     requestAnimationFrame(fit);
     ti.oninput = () => { c.t = ti.value.replace(/\n/g, ' '); fit(); markDirty('text' + i); };
-    ti.onfocus = () => { $('#vid').pause(); seek(c.s + 0.01); };
+    ti.onfocus = () => { const v = $('#vid'); if(v.currentTime < c.s - 0.05 || v.currentTime > c.e + 0.05){ v.pause(); seek(c.s + 0.01); } };
     ti.onchange = () => { if(splitLong(c)){ markDirty(); renderCaps(); renderTimeline(); } };
     ti.onkeydown = e => {
       if(e.altKey && /^[1-9]$/.test(e.key)){ e.preventDefault(); c.spk = +e.key - 1; lastSpk = c.spk; sb.innerHTML = (cur.kind === 'long' ? '' : `<i style="background:${spkColor(c.spk)}"></i>`) + esc(spkName(c.spk)); markDirty(); return; }
       if(e.key === 'Enter'){ e.preventDefault(); const split = splitLong(c); if(split){ markDirty(); renderCaps(); renderTimeline(); }
         focusCap(caps.indexOf(c) + split + 1); }
       if(e.key === 'Escape') ti.blur();
+      if(e.ctrlKey && (e.key === '[' || e.key === ']')){ e.preventDefault(); setNow(e.key === '[' ? 's' : 'e'); }
     };
     db.onclick = () => { caps.splice(caps.indexOf(c), 1); markDirty(); renderCaps(); renderTimeline(); };
     return r;
@@ -1216,6 +1336,8 @@ function updateStatus(){
 async function save(){
   const body = { title:$('#title').value, layout:$('#layout').value, normalize:$('#norm').checked, segments:segs, captions:caps };
   if(cur.kind === 'long') body.suggest = cur.suggest || [];
+  else body.hook = cur.hook || null;
+  if(cur.cam){ body.cam = $('#camOn').checked; body.cam_offset = +$('#camOff').value || 0; }
   body.speakers = cur.speakers || [];
   const info = await post(`/api/clip/${enc()}`, body);
   Object.assign(cur, info); dirty = false; sortCaps(); renderCaps(); updateStatus(); refresh();
@@ -1569,7 +1691,7 @@ function setupMove(){
     moving = !moving; if(moving) $('#vid').pause();
     $('#moveBtn').classList.toggle('on', moving); $('#resetPos').style.display = moving ? '' : 'none';
     ph.classList.toggle('moving', moving); updateOverlay();
-    if(moving) toast('Drag the title, badge, captions or HP bar. Click Move things again when done.');
+    if(moving) toast('Drag the title, badge, captions, HP bar or facecam. Click Move things again when done.');
   };
   $('#resetPos').onclick = async () => {
     const layout = $('#layout').value, pos = {...(cfg.positions || {})}; pos[layout] = {};
@@ -1577,7 +1699,7 @@ function setupMove(){
     cy[layout] = layout === 'stack' ? 0.64 : 0.72;
     cfg = await post('/api/config', {positions:pos, caption_y:cy}); await refreshGeometry(); fillStyle(); refresh();
   };
-  [['#ttl','title'], ['#brand','brand'], ['#cap','caption'], ['#hp','hp']].forEach(([sel, what]) => {
+  [['#ttl','title'], ['#brand','brand'], ['#cap','caption'], ['#hp','hp'], ['#camp','cam']].forEach(([sel, what]) => {
     const el = $(sel);
     el.addEventListener('pointerdown', e => {
       if(!moving) return;
@@ -1594,6 +1716,7 @@ function setupMove(){
         if(what === 'title'){ const t = pl.title || titleDefault(layout); pl.title = [clampX(t[0] + dx), clampY(t[1] + dy)]; }
         if(what === 'brand'){ const b = cur.brand[layout]; pl.brand = [clampX(b.x0 + b.w / 2 + dx), clampY(b.y + dy)]; }
         if(what === 'hp'){ const h = cur.hp[layout]; pl.hp = [clampX(h.x + dx), clampY(h.y + dy)]; }
+        if(what === 'cam'){ const h = cur.camgeo[layout]; pl.cam = [clampX(h.x + dx), clampY(h.y + dy)]; }
         if(what === 'caption'){
           pl.caption_x = clampX((pl.caption_x ?? 540) + dx);
           const cy = typeof cfg.caption_y === 'object' ? {...cfg.caption_y} : {crop:cfg.caption_y, stack:cfg.caption_y};
@@ -1621,6 +1744,13 @@ function applyShop(t){
 }
 
 // ---------- playback loop: skip cut parts, apply part volume, sync panels, captions ----------
+// the cam plays its own recording: keep it at the same moment as the clip (with the sync nudge)
+function syncCam(t, v){
+  const cp = $('#camp'); if(!cp || cp.style.display === 'none' || !cur.cam) return;
+  const cv = $('#camv'), want = t + cur.cam.off + ((+$('#camOff').value || 0) - (cur.cam_offset || 0));
+  if(cv.readyState && Math.abs(cv.currentTime - want) > 0.25) cv.currentTime = Math.max(0, want);
+  if(v.paused !== cv.paused){ v.paused ? cv.pause() : cv.play().catch(() => {}); }
+}
 function tick(){
   requestAnimationFrame(tick);
   const v = $('#vid'); if(!v || !cur || !cfg) return;
@@ -1634,7 +1764,7 @@ function tick(){
     if(gainNode && g) gainNode.gain.value = g.keep ? (g.vol ?? 1) * (pmuted ? 0 : pvol) : 0;
     slaves().forEach(x => { if(Math.abs(x.currentTime - t) > 0.15) x.currentTime = t; });
     const ph = $('#ph'); if(ph){ ph.style.left = (t / cur.duration * 100) + '%'; if(!v.paused) followPlayhead(false); }
-    updatePlayer(t); applyShop(t);
+    updatePlayer(t); applyShop(t); syncCam(t, v);
     const fade = +(cfg.title_fade || 0), st = toShort(t);
     $('#ttl').style.opacity = !fade || moving ? 1 : Math.max(0, Math.min(1, 1 - (st - fade) / 0.4));
     const cap = $('#cap'), i = caps.findIndex(c => c.on !== false && t >= c.s && t < c.e);
@@ -1678,6 +1808,8 @@ document.addEventListener('keydown', e => {
   else if(e.key === 'Delete' || e.key === 'Backspace'){ e.preventDefault(); toggleCut(); }
   else if((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && activeEdge != null){ e.preventDefault(); nudgeEdge((e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 1 / 60 : 0.1)); }
   else if(e.key === 'Escape' && activeEdge != null){ activeEdge = null; renderTimeline(); }
+  else if(e.key === 'Escape' && !document.querySelector('#ctxMenu,#whoMenu')){ goLibrary(); }
+  else if(k === 'h' && cur.kind !== 'long'){ window.setHook && setHook(); }
   else if(e.key === 'ArrowLeft'){ e.preventDefault(); seek($('#vid').currentTime - (e.shiftKey ? 0.1 : 1)); }
   else if(e.key === 'ArrowRight'){ e.preventDefault(); seek($('#vid').currentTime + (e.shiftKey ? 0.1 : 1)); }
   else if(e.key === 'ArrowUp'){ e.preventDefault(); jumpCut(-1); }
@@ -1906,7 +2038,7 @@ function setupStyle(){
 // ---------- app settings ----------
 function openSettings(){
   const c = cfg;
-  $('#sInbox').value = c.inbox || ''; $('#sLib').value = c.library || ''; $('#sRec').value = c.recordings || ''; $('#sTail').value = c.game_tail ?? 60; $('#sLayout').value = c.layout; $('#sModel').value = c.whisper_model; $('#sWords').value = c.max_words;
+  $('#sInbox').value = c.inbox || ''; $('#sLib').value = c.library || ''; $('#sRec').value = c.recordings || ''; $('#sTail').value = c.game_tail ?? 60; $('#sCamDir').value = c.cam_dir || ''; $('#sCamW').value = c.cam_width || 420; $('#sCamShape').value = c.cam_shape || '16:9'; $('#sCamOff').value = c.cam_offset || 0; $('#sLayout').value = c.layout; $('#sModel').value = c.whisper_model; $('#sWords').value = c.max_words;
   const r = c.items_rect || [0.005, 0.86, 0.27, 0.135]; ['rx','ry','rw','rh'].forEach((id, i) => $('#'+id).value = r[i]);
   const hr = c.hp_rect || [0.2083, 0.6157, 0.1042, 0.2639]; ['hx','hy','hw','hh'].forEach((id, i) => $('#'+id).value = hr[i]);
   $('#hsz').value = c.hp_height || 360; $('#shopDy').value = c.shop_items_dy ?? -0.036; const sb = (c.shop_bands || [[0, 0.8704, -0.0454]]).filter(b => b[2] != null); $('#shopB0').value = sb[0]?.[2] ?? 0; $('#shopB1').value = c.spikes_shop_dy ?? -0.0278;
@@ -1924,7 +2056,7 @@ $('#previewBox').onclick = () => {
   const img = $('#gridImg'); img.style.display = 'block'; img.src = `/api/frame/${enc()}?t=${t.toFixed(2)}&rect=${encodeURIComponent(JSON.stringify(rect()))}&hp=${encodeURIComponent(JSON.stringify(hpRect()))}&v=${Date.now()}`;
 };
 $('#sSave').onclick = async () => {
-  const body = { inbox:$('#sInbox').value.trim().replace(/^"|"$/g, ''), library:$('#sLib').value.trim().replace(/^"|"$/g, ''), recordings:$('#sRec').value.trim().replace(/^"|"$/g, ''), game_tail:Math.max(0, +$('#sTail').value || 0), layout:$('#sLayout').value, whisper_model:$('#sModel').value,
+  const body = { inbox:$('#sInbox').value.trim().replace(/^"|"$/g, ''), library:$('#sLib').value.trim().replace(/^"|"$/g, ''), recordings:$('#sRec').value.trim().replace(/^"|"$/g, ''), game_tail:Math.max(0, +$('#sTail').value || 0), cam_dir:$('#sCamDir').value.trim().replace(/^"|"$/g, ''), cam_width:Math.max(160, Math.min(1080, +$('#sCamW').value || 420)), cam_shape:$('#sCamShape').value, cam_offset:+$('#sCamOff').value || 0, layout:$('#sLayout').value, whisper_model:$('#sModel').value,
     max_words:+$('#sWords').value, items_rect:rect(), hp_rect:hpRect(), hp_height:+$('#hsz').value, shop_items_dy:+$('#shopDy').value, shop_bands:(cfg.shop_bands || [[0, 0.8704, -0.0454]]).map((b, i) => i === 0 ? [b[0], b[1], +$('#shopB0').value] : b), spikes_shop_dy:+$('#shopB1').value,
     spikes_rect:(r => r[2] > 0 && r[3] > 0 ? r : [])(['px','py','pw','ph2'].map(id => +$('#'+id).value)) };
   try { cfg = await post('/api/config', body); toast('Settings saved'); $('#settings').close(); await refreshGeometry(); refresh(); }
