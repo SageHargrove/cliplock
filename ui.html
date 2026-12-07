@@ -351,7 +351,11 @@
   <div class="dim" style="margin-bottom:10px">New clips in your clip folder, newest first. Click one to watch it, tick the ones worth a short, then add them. Hidden clips stop showing up here.</div>
   <div class="pickwrap">
     <div class="picklist" id="pickList"></div>
-    <div class="pickprev"><video id="pickVid" controls playsinline></video><div class="dim" id="pickName"></div></div>
+    <div class="pickprev"><video id="pickVid" controls playsinline></video><div class="dim" id="pickName"></div>
+      <div class="row" id="pickComp" style="display:none;gap:8px">
+        <button id="pickClipThis" title="Add the seconds before the playhead to a compilation (C). The clip itself doesn't become a short.">✂ Clip this</button>
+        <button id="pickWhole" title="Add this whole clip to a compilation">+ Compilation</button></div>
+      <div class="dim" id="pickCompHint" style="display:none">Clips used this way stay here in Pick clips, so you can still make them a short later.</div></div>
   </div>
   <div class="actions" style="margin-top:12px">
     <label style="width:auto"><input type="checkbox" id="pickAll"> Select all</label>
@@ -555,7 +559,7 @@ function pickCount(){ $('#pickAdd').textContent = `Add ${picked.size} clip${pick
 function viewPick(i){
   const it = pickItems[i]; if(!it) return;
   $('#pickList').querySelectorAll('.pick').forEach(el => el.classList.toggle('view', +el.dataset.i === i));
-  pickViewing = it.path;
+  pickViewing = it.path; $('#pickComp').style.display = $('#pickCompHint').style.display = '';
   $('#pickVid').src = '/media/inbox?path=' + encodeURIComponent(it.path); $('#pickVid').play().catch(()=>{});
   $('#pickName').textContent = `${it.name} · ${new Date(it.mtime * 1000).toLocaleString()}`;
 }
@@ -585,6 +589,14 @@ $('#pickAll').onchange = e => { $('#pickList').querySelectorAll('.pick').forEach
   e.target.checked ? (picked.add(i), pickedPaths.add(pickItems[i].path)) : (picked.delete(i), pickedPaths.delete(pickItems[i].path)); }); pickCount(); };
 const closePicker = () => { $('#pickVid').pause(); showScreen(null); };
 $('#pickClose').onclick = closePicker;
+// straight from Pick clips into a compilation, without making the clip a short first
+async function pickSource(){
+  if(!pickViewing) return null;
+  try { return (await post('/api/inbox/source', {path: pickViewing})).name; } catch(e){ toast(e.message); return null; }
+}
+$('#pickClipThis').onclick = async () => { const v = $('#pickVid'), t = v.currentTime; v.pause(); const n = await pickSource(); if(n) openClipThis({clip:n, t}); };
+$('#pickWhole').onclick = async () => { $('#pickVid').pause(); const n = await pickSource(); if(n) openClipThis({clips:[n]}); };
+$('#picker').addEventListener('keydown', e => { if(e.key.toLowerCase() === 'c' && !e.ctrlKey && !e.target.closest('input,textarea') && pickViewing){ e.preventDefault(); $('#pickClipThis').click(); } });
 $('#pickAdd').onclick = async () => {
   const paths = [...picked].map(i => pickItems[i].path);
   try { const r = await post('/api/scan', {paths}); toast(`Transcribing ${r.queued} clip(s)...`); pickedPaths = new Set(); pickViewing = null; $('#pickVid').removeAttribute('src'); closePicker(); refresh(); } catch(e){ toast(e.message); }

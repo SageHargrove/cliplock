@@ -1246,7 +1246,7 @@ def build_comp(cfg, cid, log=print):
         mmeta = load_meta(mwd)
         src = mmeta["source"]
         s, e = float(m["s"]), float(m["e"])
-        raw = mmeta.get("kind") == "long"   # moments from a full game: transcribed here, just this bit
+        raw = mmeta.get("kind") in ("long", "source")   # games / clips used only for this: transcribed here, just this bit
         has_audio = probe(cfg, src)[3]
         log(f"cutting moment {i} of {len(moments)}")
         part = wd / f"part{i:02d}.mp4"
@@ -1739,6 +1739,8 @@ def prep_one(cfg, clip, redo=False, log=print):
     long = is_long(wd)
     write_captions(wd, transcribe(cfg, clip, long=long))
     meta = load_meta(wd) if (wd / "clip.json").exists() else {}
+    if meta.get("kind") == "source":   # was only a compilation source, now it's a short too
+        meta.pop("kind")
     if long:
         return name, True
     meta["source"] = str(clip.resolve())

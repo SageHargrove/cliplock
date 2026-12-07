@@ -132,7 +132,7 @@ def shutdown():
 @app.get("/api/state")
 def state():
     c = cfg()
-    names = [p.name for p in Path(c["work_dir"]).iterdir() if (p / "clip.json").exists()]
+    names = [p.name for p in Path(c["work_dir"]).iterdir() if (p / "clip.json").exists() and not is_source(p)]
     clips = sorted((clip_info(c, n) for n in names), key=lambda x: x["mtime"], reverse=True)
     pending = 0
     if c["inbox"] and Path(c["inbox"]).exists():
@@ -188,10 +188,18 @@ def resume_queue():
             _queue_edit(lambda q2: [y for y in q2 if y["path"] != x["path"]])
 
 
+def is_source(p):
+    """A clip folder made only so a compilation can use a moment from it (Clip this in Pick clips): not a short."""
+    try:
+        return json.loads((Path(p) / "clip.json").read_text(encoding="utf-8")).get("kind") == "source"
+    except (OSError, ValueError):
+        return False
+
+
 def inbox_new(c, have=None):
     """Clips in the clip folder that haven't been added yet and weren't hidden, newest first."""
     if have is None:     # only finished clips: a folder left half-made by a closed app doesn't count as added
-        have = {p.name for p in Path(c["work_dir"]).iterdir() if (p / "clip.json").exists()}
+        have = {p.name for p in Path(c["work_dir"]).iterdir() if (p / "clip.json").exists() and not is_source(p)}
     have = set(have) | busy_names()     # queued/transcribing ones count as added
     hidden = set(c.get("inbox_hidden") or [])
     files = [f for f in shorts.find_clips(c, [c["inbox"]]) if shorts.slug(f) not in have and f.name not in hidden]
@@ -338,6 +346,23 @@ def scan():
     for f in new:
         queue_prep(c, f)
     return jsonify({"queued": len(new)})
+
+
+@app.post("/api/inbox/source")
+def inbox_source():
+    """Clip this / + Compilation straight from Pick clips: register the file as a compilation source without making
+    it a short (no transcription now; its moments get captions when the compilation is built)."""
+    c = cfg()
+    f = in_inbox(c, (request.get_json(silent=True) or {}).get("path", ""))
+    if not f:
+        return jsonify({"error": "Not in your clip folder"}), 400
+    name = shorts.slug(f)
+    p = Path(c["work_dir"]) / name
+    if not (p / "clip.json").exists():
+        p.mkdir(parents=True, exist_ok=True)
+        shorts.save_meta(p, {"source": str(f.resolve()), "kind": "source", "title": "", "layout": c["layout"]})
+        shorts.write_captions(p, [])
+    return jsonify({"name": name})
 
 
 @app.post("/api/import")
