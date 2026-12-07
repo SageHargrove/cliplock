@@ -259,6 +259,15 @@
   .pickprev { flex:1 1 45%; display:flex; flex-direction:column; gap:6px; }
   .pickprev video { width:100%; aspect-ratio:16/9; background:#000; border-radius:8px; }
   dialog::backdrop { background:rgba(0,0,0,.6); }
+  /* Pick clips, Pick game and Compilations are screens of their own under the header, not popups: Esc can't close
+     them and nothing you ticked is lost when you switch between them */
+  dialog.screen[open] { position:fixed; top:var(--hdr, 58px); left:0; right:0; bottom:0; width:auto !important; max-width:none; height:auto; max-height:none;
+    margin:0; border:none; border-radius:0; display:flex; flex-direction:column; padding:16px 22px; z-index:20; overflow:hidden; }
+  dialog.screen .pickwrap { flex:1; height:auto !important; min-height:0; }
+  .picklist { grid-auto-rows:max-content; }
+  #picker .picklist { grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); flex:1 1 60%; }
+  #picker .pickprev { flex:0 1 40%; }
+  header .htab.on { box-shadow:0 0 0 2px var(--acc) inset; }
   dialog h4 { margin:16px 0 8px; font-size:12.5px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); }
   #gridImg { width:100%; border-radius:8px; margin-top:8px; display:none; }
   .drop { border:1px dashed #3a3e45; border-radius:8px; padding:6px 12px; color:var(--dim); font-size:12.5px; cursor:pointer; }
@@ -269,9 +278,10 @@
 <body>
 <header>
   <h1>clip<span>lock</span> <small id="ver" style="font-size:11px;color:var(--dim);font-weight:400"></small></h1>
-  <button class="primary" id="scanBtn">Pick clips</button>
-  <button id="gameBtn" title="Pull a full match out of a stream recording, to clip moments from it for compilations">Pick game</button>
-  <button id="compBtn" title="Stitch moments from your clips and games into one short">Compilations</button>
+  <button class="htab on" id="libTab" title="Your clips">Clips</button>
+  <button class="primary htab" id="scanBtn">Pick clips</button>
+  <button class="htab" id="gameBtn" title="Pull a full match out of a stream recording, to clip moments from it for compilations">Pick game</button>
+  <button class="htab" id="compBtn" title="Stitch moments from your clips and games into one short">Compilations</button>
   <input id="importPath" placeholder="or paste a video/folder path" style="width:clamp(120px, 16vw, 240px)">
   <button id="importBtn">Add</button>
   <label class="drop" id="drop">drop videos here <input type="file" id="fileIn" accept="video/*" multiple hidden></label>
@@ -296,7 +306,7 @@
   <div class="actions"><div class="spacer" style="flex:1"></div><button id="ctCancel">Cancel</button><button class="primary" id="ctAdd">Add</button></div>
 </dialog>
 
-<dialog id="compDlg">
+<dialog class="screen" id="compDlg">
   <h2 style="margin:0 0 4px">Compilations</h2>
   <div class="dim" style="margin-bottom:10px">Moments come from ✂ Clip this in any clip or game, or "+ Compilation" on ticked clips. Trim and order them here, then build it into a short you edit like any other. Aim for 20 to 45s.</div>
   <div class="pickwrap" style="height:min(64vh, 640px)">
@@ -319,7 +329,7 @@
     <button id="compClose">Close</button><button class="primary" id="compBuild">Build short</button></div>
 </dialog>
 
-<dialog id="gamePicker" style="width:min(1250px, 97vw)">
+<dialog class="screen" id="gamePicker" style="width:min(1250px, 97vw)">
   <h2 style="margin:0 0 4px">Pick a game</h2>
   <div class="dim" style="margin-bottom:10px">Pick a stream recording, and cliplock finds the matches in it. Click a game to watch it, tick the ones you want to clip from, then add them. Each one gets cut out as its own file (in 2 games, in your video folder), ready for ✂ Clip this.</div>
   <div class="pickwrap">
@@ -336,7 +346,7 @@
     <button id="gameClose">Close</button><button class="primary" id="gameAdd">Add 0 games</button></div>
 </dialog>
 
-<dialog id="picker">
+<dialog class="screen" id="picker">
   <h2 style="margin:0 0 4px">Pick clips</h2>
   <div class="dim" style="margin-bottom:10px">New clips in your clip folder, newest first. Click one to watch it, tick the ones worth a short, then add them. Hidden clips stop showing up here.</div>
   <div class="pickwrap">
@@ -540,45 +550,66 @@ function stepClip(d){
 
 // ---------- adding clips ----------
 // ---------- pick clips from the clip folder ----------
-let pickItems = [], picked = new Set();
+let pickItems = [], picked = new Set(), pickedPaths = new Set(), pickViewing = null;
 function pickCount(){ $('#pickAdd').textContent = `Add ${picked.size} clip${picked.size === 1 ? '' : 's'}`; $('#pickAdd').disabled = !picked.size; $('#pickHide').disabled = !picked.size; }
 function viewPick(i){
   const it = pickItems[i]; if(!it) return;
-  document.querySelectorAll('.pick').forEach((el, j) => el.classList.toggle('view', j === i));
+  $('#pickList').querySelectorAll('.pick').forEach(el => el.classList.toggle('view', +el.dataset.i === i));
+  pickViewing = it.path;
   $('#pickVid').src = '/media/inbox?path=' + encodeURIComponent(it.path); $('#pickVid').play().catch(()=>{});
   $('#pickName').textContent = `${it.name} · ${new Date(it.mtime * 1000).toLocaleString()}`;
 }
 async function openPicker(){
   try { pickItems = await api('/api/inbox'); }
   catch(e){ toast(e.message); if(/Settings/.test(e.message)) openSettings(); return; }
-  picked = new Set(); $('#pickAll').checked = false;
+  // ticks survive switching screens: remembered by file, not position
+  picked = new Set(pickItems.map((it, i) => pickedPaths.has(it.path) ? i : -1).filter(i => i >= 0)); $('#pickAll').checked = false;
   const len = d => d == null ? '' : `${Math.floor(d / 60)}:${String(Math.round(d % 60)).padStart(2, '0')}`;
-  $('#pickList').innerHTML = pickItems.length ? pickItems.map((it, i) => `<div class="pick" data-i="${i}">
+  $('#pickList').innerHTML = pickItems.length ? pickItems.map((it, i) => `<div class="pick${picked.has(i) ? ' on' : ''}" data-i="${i}">
       <img loading="lazy" src="/media/inbox-thumb?path=${encodeURIComponent(it.path)}" alt="">
-      <input type="checkbox" data-i="${i}"><span class="len">${len(it.duration)}</span>
+      <input type="checkbox" data-i="${i}" ${picked.has(i) ? 'checked' : ''}><span class="len">${len(it.duration)}</span>
       <div class="meta"><b title="${it.name.replace(/"/g,'&quot;')}">${it.name.replace(/</g,'&lt;')}</b><span class="dim">${new Date(it.mtime * 1000).toLocaleDateString()}</span></div></div>`).join('')
     : '<div class="dim">No new clips in your clip folder.</div>';
   $('#pickList').querySelectorAll('.pick').forEach(el => el.onclick = e => {
     const i = +el.dataset.i;
-    if(e.target.tagName === 'INPUT'){ e.target.checked ? picked.add(i) : picked.delete(i); el.classList.toggle('on', e.target.checked); pickCount(); return; }
+    if(e.target.tagName === 'INPUT'){ e.target.checked ? (picked.add(i), pickedPaths.add(pickItems[i].path)) : (picked.delete(i), pickedPaths.delete(pickItems[i].path));
+      el.classList.toggle('on', e.target.checked); pickCount(); return; }
     viewPick(i);
   });
-  $('#pickVid').removeAttribute('src'); $('#pickName').textContent = pickItems.length ? 'Click a clip to watch it' : '';
-  pickCount(); $('#picker').showModal();
+  const again = pickViewing && pickItems.findIndex(it => it.path === pickViewing);
+  if(again >= 0 && again !== null) $('#pickList').querySelector(`.pick[data-i="${again}"]`)?.classList.add('view');
+  else { $('#pickVid').removeAttribute('src'); $('#pickName').textContent = pickItems.length ? 'Click a clip to watch it' : ''; }
+  pickCount(); showScreen('picker');
 }
-$('#pickAll').onchange = e => { document.querySelectorAll('.pick').forEach((el, i) => { el.classList.toggle('on', e.target.checked); el.querySelector('input').checked = e.target.checked; e.target.checked ? picked.add(i) : picked.delete(i); }); pickCount(); };
-const closePicker = () => { $('#pickVid').pause(); $('#pickVid').removeAttribute('src'); $('#picker').close(); };
+$('#pickAll').onchange = e => { $('#pickList').querySelectorAll('.pick').forEach(el => { const i = +el.dataset.i; el.classList.toggle('on', e.target.checked); el.querySelector('input').checked = e.target.checked;
+  e.target.checked ? (picked.add(i), pickedPaths.add(pickItems[i].path)) : (picked.delete(i), pickedPaths.delete(pickItems[i].path)); }); pickCount(); };
+const closePicker = () => { $('#pickVid').pause(); showScreen(null); };
 $('#pickClose').onclick = closePicker;
-$('#picker').addEventListener('cancel', () => { $('#pickVid').pause(); });
 $('#pickAdd').onclick = async () => {
   const paths = [...picked].map(i => pickItems[i].path);
-  try { const r = await post('/api/scan', {paths}); toast(`Transcribing ${r.queued} clip(s)...`); closePicker(); refresh(); } catch(e){ toast(e.message); }
+  try { const r = await post('/api/scan', {paths}); toast(`Transcribing ${r.queued} clip(s)...`); pickedPaths = new Set(); pickViewing = null; $('#pickVid').removeAttribute('src'); closePicker(); refresh(); } catch(e){ toast(e.message); }
 };
 $('#pickHide').onclick = async () => {
   const hide = [...picked].map(i => pickItems[i].path);
-  try { await post('/api/scan', {paths:[], hide}); toast(`Hid ${hide.length} clip(s)`); await openPicker(); refresh(); } catch(e){ toast(e.message); }
+  try { await post('/api/scan', {paths:[], hide}); hide.forEach(p => pickedPaths.delete(p)); toast(`Hid ${hide.length} clip(s)`); await openPicker(); refresh(); } catch(e){ toast(e.message); }
 };
 $('#scanBtn').onclick = openPicker;
+// one screen at a time under the header; "Clips" is the library / editor underneath
+const SCREENS = {picker:'#scanBtn', gamePicker:'#gameBtn', compDlg:'#compBtn'};
+function showScreen(id){
+  Object.keys(SCREENS).forEach(k => { const d = $('#' + k); if(k !== id && d.open){ d.querySelectorAll('video').forEach(v => v.pause()); d.close(); } });
+  if(id && !$('#' + id).open) $('#' + id).show();
+  markTabs();
+}
+function markTabs(){
+  const open = Object.keys(SCREENS).find(k => $('#' + k).open);
+  document.querySelectorAll('header .htab').forEach(b => b.classList.remove('on'));
+  $(open ? SCREENS[open] : '#libTab').classList.add('on');
+}
+Object.keys(SCREENS).forEach(k => $('#' + k).addEventListener('close', markTabs));
+$('#libTab').onclick = () => showScreen(null);
+const setHdr = () => document.documentElement.style.setProperty('--hdr', document.querySelector('header').offsetHeight + 'px');
+setHdr(); addEventListener('resize', setHdr);
 setupGamePicker();
 setupComps();
 $('#importBtn').onclick = async () => { const p=$('#importPath').value.trim(); if(!p) return; try { const r = await post('/api/import', {path:p}); toast(`Transcribing ${r.queued} clip(s)...`); $('#importPath').value=''; refresh(); } catch(e){ toast(e.message); } };
@@ -1459,6 +1490,7 @@ function setupGPlayer(){
 let recItems = [], gameItems = [], gamePicked = new Set(), recSel = null;
 const hms = x => { x = Math.max(0, Math.round(x)); const h = Math.floor(x / 3600), m = Math.floor(x % 3600 / 60), s2 = x % 60; return (h ? h + ':' + String(m).padStart(2,'0') : m) + ':' + String(s2).padStart(2,'0'); };
 async function openGamePicker(){
+  if(window._gpLoaded && recSel){ showScreen('gamePicker'); return; }   // came back from another screen: keep what you had
   try { recItems = await api('/api/recordings'); }
   catch(e){ toast(e.message); if(/Settings/.test(e.message)) openSettings(); return; }
   recSel = null; gameItems = []; gamePicked = new Set();
@@ -1468,7 +1500,7 @@ async function openGamePicker(){
     : '<div class="dim">No recordings longer than 5 minutes in your recordings folder. Set it in Settings.</div>';
   $('#recList').querySelectorAll('.pick').forEach(el => el.onclick = () => scanRecording(+el.dataset.i));
   $('#gameList').innerHTML = '<div class="dim">Pick a recording on the left.</div>'; $('#gameVid').removeAttribute('src'); delete $('#gameVid').dataset.src; gRange = [0, 0];
-  gameCount(); $('#gamePicker').showModal();
+  gameCount(); window._gpLoaded = true; showScreen('gamePicker');
 }
 function gameCount(){ $('#gameAdd').textContent = `Add ${gamePicked.size} game${gamePicked.size === 1 ? '' : 's'}`; $('#gameAdd').disabled = !gamePicked.size; }
 async function scanRecording(i){
@@ -1494,12 +1526,11 @@ async function scanRecording(i){
 }
 function setupGamePicker(){
   $('#gameBtn').onclick = () => { if(!window._gp){ window._gp = 1; setupGPlayer(); } openGamePicker(); };
-  const close = () => { $('#gameVid').pause(); $('#gameVid').removeAttribute('src'); $('#gamePicker').close(); };
+  const close = () => { $('#gameVid').pause(); showScreen(null); };
   $('#gameClose').onclick = close;
-  $('#gamePicker').addEventListener('cancel', () => $('#gameVid').pause());
   $('#gameAdd').onclick = async () => {
     const games = [...gamePicked].map(j => gameItems[j]);
-    try { const r = await post('/api/games/add', {path: recSel.path, games}); toast(`Adding ${r.queued} game(s). Cutting them out only takes a moment.`); close(); refresh(); }
+    try { const r = await post('/api/games/add', {path: recSel.path, games}); toast(`Adding ${r.queued} game(s). Cutting them out only takes a moment.`); window._gpLoaded = false; close(); refresh(); }
     catch(e){ toast(e.message); }
   };
 }
@@ -1592,7 +1623,7 @@ async function openComps(cid){
   if(!cPlayer) cPlayer = rangePlayer({v:'#cVid', bar:'#cBar', fill:'#cFill', knob:'#cKnob', play:'#cPlay', time:'#cTime', fs:'#cFs'});
   await loadComps();
   compSel = cid && comps.some(c => c.id === cid) ? cid : (comps.some(c => c.id === compSel) ? compSel : comps[0]?.id);
-  renderComps(); if(!$('#compDlg').open) $('#compDlg').showModal();
+  renderComps(); showScreen('compDlg');
 }
 const curComp = () => comps.find(c => c.id === compSel);
 function renderComps(){
@@ -1650,7 +1681,7 @@ async function saveMoments(view, edge){
 function setupComps(){
   setupClipThis();
   $('#compBtn').onclick = () => openComps();
-  $('#compClose').onclick = () => { cPlayer && cPlayer.stop(); $('#compDlg').close(); };
+  $('#compClose').onclick = () => { cPlayer && cPlayer.stop(); showScreen(null); };
   $('#compDlg').addEventListener('cancel', () => cPlayer && cPlayer.stop());
   $('#compName').onkeydown = e => { e.stopPropagation(); if(e.key === 'Enter') $('#compName').blur(); };
   $('#compName').onchange = async () => { const c = curComp(); if(!c) return; await post(`/api/comps/${c.id}`, {name: $('#compName').value}); await loadComps(); renderComps(); };
