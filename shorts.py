@@ -747,7 +747,7 @@ def audio_tracks(cfg, path):
     return len([x for x in r.stdout.split() if x.strip()])
 
 
-def transcribe(cfg, clip, long=False):
+def transcribe(cfg, clip, long=False, log=None):
     """Captions for a clip. With OBS multi-track audio (track 1 = everything, track 2 = your mic, track 3+ = game /
     voice chat), each voice track is transcribed on its own: your voice no longer drowns out teammates, and every
     line already knows who said it (track 2 = speaker 1, the rest = speaker 2)."""
@@ -764,7 +764,14 @@ def transcribe(cfg, clip, long=False):
         key = (model, device)
         if key not in _MODEL:
             repo = {"large-v3-turbo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo"}.get(model, model)  # works on any faster-whisper
+            if log:
+                hub = Path(os.environ.get("HF_HUB_CACHE") or Path(os.environ.get("HF_HOME") or Path.home() / ".cache" / "huggingface") / "hub")
+                full = repo if "/" in repo else f"Systran/faster-whisper-{repo}"
+                have = (hub / ("models--" + full.replace("/", "--"))).is_dir()
+                log(f"{'loading' if have else 'downloading'} {model}" + ("" if have else " (one time only)"))
             _MODEL[key] = WhisperModel(repo, device=device, compute_type="float16" if device == "cuda" else "int8")
+        if log:
+            log(f"transcribing {Path(clip).name} on {'GPU' if device == 'cuda' else 'CPU'}")
         segs, _ = _MODEL[key].transcribe(str(path), **opts)
         return list(segs)
 
@@ -1737,7 +1744,7 @@ def prep_one(cfg, clip, redo=False, log=print):
     wd.mkdir(parents=True, exist_ok=True)
     log(f"transcribing {clip.name}")
     long = is_long(wd)
-    write_captions(wd, transcribe(cfg, clip, long=long))
+    write_captions(wd, transcribe(cfg, clip, long=long, log=log))
     meta = load_meta(wd) if (wd / "clip.json").exists() else {}
     if meta.get("kind") == "source":   # was only a compilation source, now it's a short too
         meta.pop("kind")
