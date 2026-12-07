@@ -21,6 +21,8 @@ VERSION = "v" + ((Path(__file__).with_name("VERSION").read_text().strip()) if Pa
 
 jobs = []                 # newest last: {id, kind, name, status, msg, t}
 job_q = queue.Queue()
+quick_q = queue.Queue()   # quick checks (shop / death screens) don't wait behind a line of transcriptions
+QUICK = {"shop check"}
 _lock = threading.Lock()
 
 
@@ -32,8 +34,23 @@ def add_job(kind, name, fn):
     with _lock:
         j = {"id": len(jobs) + 1, "kind": kind, "name": name, "status": "queued", "msg": "", "t": time.time()}
         jobs.append(j)
-    job_q.put((j, fn))
+    (quick_q if kind in QUICK else job_q).put((j, fn))
     return j
+
+
+def run_jobs(q):
+    while True:
+        j, fn = q.get()
+        if j["status"] == "cancelled":   # its clip was removed while it waited
+            continue
+        j["status"] = "running"
+        try:
+            fn(j)
+            j["status"] = "done"
+        except subprocess.CalledProcessError as e:
+            j["status"], j["msg"] = "error", f"ffmpeg failed: {e}"
+        except Exception as e:  # surface every failure in the UI instead of killing the worker
+            j["status"], j["msg"] = "error", str(e)
 
 
 def worker():
@@ -45,16 +62,7 @@ def worker():
         resume_queue()
     except Exception:
         pass
-    while True:
-        j, fn = job_q.get()
-        j["status"] = "running"
-        try:
-            fn(j)
-            j["status"] = "done"
-        except subprocess.CalledProcessError as e:
-            j["status"], j["msg"] = "error", f"ffmpeg failed: {e}"
-        except Exception as e:  # surface every failure in the UI instead of killing the worker
-            j["status"], j["msg"] = "error", str(e)
+    run_jobs(job_q)
 
 
 def wd(name):
@@ -413,6 +421,10 @@ def get_clip(name):
                 cam_on=meta.get("cam", True), cam_offset=float(meta.get("cam_offset") or 0), speakers=meta.get("speakers") or [], srt_names=bool(meta.get("srt_names")),
                 suggest=json.loads((p / "suggest.json").read_text()) if (p / "suggest.json").exists() else [],
                 srt=str(shorts.output_path(c, name).with_suffix(".srt")), output_path=str(shorts.output_path(c, name)))
+    if meta.get("kind") == "long" and (info["shop"] is None or info["dead"] is None):
+        # full games have no short layout: nothing to check (scanning a 40 minute game for the shop took ages)
+        (p / "shop2.json").write_text("[]"); (p / "dead.json").write_text("[]")
+        info["shop"], info["dead"] = [], []
     if (info["shop"] is None or info["dead"] is None) and name not in busy_names():
         src = meta["source"]
         add_job("shop check", name, lambda j: (shorts.ensure_dead(c, p, src), shorts.ensure_shop(c, p, src)))
@@ -561,8 +573,15 @@ def bulk():
             add_job("render", n, lambda j, n=n: shorts.render(cfg(), n, log=lambda m: j.update(msg=m)))
         elif act == "remove":
             if n in busy:
-                skipped.append(n)
-                continue
+                # waiting in line: just drop the job. Quick checks can go mid-run. A render or transcription that's
+                # running has to finish first.
+                mine = [j for j in jobs if j["name"] == n and j["status"] in ("queued", "running")]
+                if any(j["status"] == "running" and j["kind"] not in QUICK for j in mine):
+                    skipped.append(n)
+                    continue
+                for j in mine:
+                    j["status"] = "cancelled"
+                _queue_edit(lambda q, n=n: [x for x in q if shorts.slug(x.get("path", "")) != n])
             if not done:
                 empty_trash()     # only the latest removal can be undone
             soft_remove(c, n)
@@ -805,6 +824,7 @@ if __name__ == "__main__":
     port = int(os.environ.get("CLIPLOCK_PORT", 8770))
     stop_old_instance(port)
     threading.Thread(target=worker, daemon=True).start()
+    threading.Thread(target=run_jobs, args=(quick_q,), daemon=True).start()
     url = f"http://127.0.0.1:{port}/"
     print(f"cliplock running at {url}  (close this window to stop)")
     if "--no-browser" not in sys.argv:

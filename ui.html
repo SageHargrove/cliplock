@@ -467,7 +467,7 @@ function renderListHead(){
   if(!listSel.size) return;
   const go = async (action, extra = {}) => {
     const r = await post('/api/clips/bulk', {action, names:[...listSel], ...extra});
-    if(r.skipped && r.skipped.length) toast(`${r.skipped.length} clip(s) busy, skipped`);
+    if(r.skipped && r.skipped.length) setTimeout(() => toast(`${r.skipped.length} clip(s) are rendering or transcribing right now, so they were skipped`, 6000), 50);
     return r;
   };
   $('#bkNone').onclick = () => { listSel.clear(); renderListHead(); renderList(); };
@@ -478,7 +478,7 @@ function renderListHead(){
   $('#bkDel').onclick = async () => {
     const r = await go('remove');
     if(cur && r.done.includes(cur.name)){ cur = null; dirty = false; renderMain(); }
-    removedToast(r.done); listSel.clear(); refresh();
+    if(r.done.length) removedToast(r.done); listSel.clear(); refresh();
   };
   if($('#bkRename')) $('#bkRename').onclick = () => {
     const box = $('#bkRenameBox'), c = S.clips.find(x => listSel.has(x.name));
@@ -539,7 +539,9 @@ function clipMenu(c, x, y){
     if(a === 'render'){ if(cur && cur.name === c.name && dirty) await save(); await go('render'); toast('Rendering...'); return refresh(); }
     if(a === 'comp') return openClipThis({clips:[c.name]});
     if(a === 'reveal'){ const r = await post(`/api/reveal/${encodeURIComponent(c.name)}`); if(r.error) toast(r.error); return; }
-    if(a === 'remove'){ const r = await go('remove'); if(cur && r.done.includes(c.name)){ cur = null; dirty = false; renderMain(); } removedToast(r.done); refresh(); }
+    if(a === 'remove'){ const r = await go('remove');
+      if(!r.done.length){ toast(`Can't remove it while it's rendering or transcribing. Try again when it's done.`); return refresh(); }
+      if(cur && r.done.includes(c.name)){ cur = null; dirty = false; renderMain(); } removedToast(r.done); refresh(); }
   });
 }
 function setMode(){ const w = document.querySelector('.wrap'); w.classList.toggle('lib', !cur); w.classList.toggle('edit', !!cur); }
