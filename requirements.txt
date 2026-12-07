@@ -1,3 +1,4 @@
-faster-whisper>=1.1
+faster-whisper>=1.2
+ctranslate2>=4.6
 flask>=3.0
 pywebview>=5.0

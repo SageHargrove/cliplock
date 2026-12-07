@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -747,6 +748,27 @@ def audio_tracks(cfg, path):
     return len([x for x in r.stdout.split() if x.strip()])
 
 
+# the GPU compiles its kernels the first time; let it keep them (the default cache is too small for Whisper)
+os.environ.setdefault("CUDA_CACHE_MAXSIZE", str(4 * 1024 ** 3))
+_GPU_OK = {}
+
+
+def _gpu_answers(m, log=None, wait=120):
+    """A 1-second test on the GPU in the background. If it doesn't come back, the GPU path is stuck (an older
+    Whisper engine on a newer card can hang instead of erroring), and cliplock uses the CPU instead of waiting forever."""
+    import numpy as np
+    done = threading.Event()
+
+    def go():
+        try:
+            list(m.transcribe(np.zeros(16000, dtype=np.float32), language="en", vad_filter=False)[0])
+            done.set()
+        except Exception:
+            pass
+    threading.Thread(target=go, daemon=True).start()
+    return done.wait(wait)
+
+
 def transcribe(cfg, clip, long=False, log=None):
     """Captions for a clip. With OBS multi-track audio (track 1 = everything, track 2 = your mic, track 3+ = game /
     voice chat), each voice track is transcribed on its own: your voice no longer drowns out teammates, and every
@@ -770,6 +792,14 @@ def transcribe(cfg, clip, long=False, log=None):
                 have = (hub / ("models--" + full.replace("/", "--"))).is_dir()
                 log(f"{'loading' if have else 'downloading'} {model}" + ("" if have else " (one time only)"))
             _MODEL[key] = WhisperModel(repo, device=device, compute_type="float16" if device == "cuda" else "int8")
+        if device == "cuda" and model not in _GPU_OK:
+            if log:
+                log("testing the GPU (first clip only)")
+            _GPU_OK[model] = _gpu_answers(_MODEL[key])
+            if not _GPU_OK[model]:
+                raise RuntimeError("GPU didn't respond")
+        if device == "cuda" and not _GPU_OK.get(model):
+            raise RuntimeError("GPU didn't respond")
         if log:
             log(f"transcribing {Path(clip).name} on {'GPU' if device == 'cuda' else 'CPU'}")
         segs, _ = _MODEL[key].transcribe(str(path), **opts)
@@ -780,8 +810,9 @@ def transcribe(cfg, clip, long=False, log=None):
         if dev == "auto":
             try:
                 segs = run("cuda", path)
-            except Exception:  # no NVIDIA GPU or CUDA libs missing: CPU is slower but fine
-                _MODEL.pop((model, "cuda"), None)
+            except Exception as e:  # no NVIDIA GPU, CUDA libs missing, or the GPU hung: CPU is slower but fine
+                if log and "respond" in str(e):
+                    log("the GPU didn't respond, so this runs on the CPU (slower). Fix: see the note in Settings > Whisper")
                 segs = run("cpu", path)
         else:
             segs = run(dev, path)
