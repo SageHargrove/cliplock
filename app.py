@@ -1,5 +1,6 @@
 """cliplock: local app for turning clips into captioned shorts.  Run: python app.py  (or double-click cliplock.bat)"""
 import json
+import re
 import os
 import queue
 import shutil
@@ -91,7 +92,14 @@ def clip_info(c, name):
             "normalize": bool(meta.get("normalize")), "has_output": out.exists(),
             "up_to_date": rendered, "output": str(out), "mtime": (p / "clip.json").stat().st_mtime,
             "fav": bool(lm.get("fav")), "label": lm.get("label") or "", "long": meta.get("kind") == "long",
-            "comp": meta.get("kind") == "comp", "thumb_t": thumb_time(c, meta)}
+            "comp": meta.get("kind") == "comp", "thumb_t": thumb_time(c, meta), "recorded": recorded(meta)}
+
+
+def recorded(meta):
+    try:
+        return shorts.recorded_at(Path(meta["source"]))
+    except Exception:
+        return None
 
 
 def cam_geo(c, meta, w, h):
@@ -243,7 +251,7 @@ def inbox_list():
     out = []
     for f in inbox_new(c):
         st = f.stat()
-        out.append({"path": str(f), "name": f.stem, "mtime": st.st_mtime, "size": st.st_size,
+        out.append({"path": str(f), "name": f.stem, "mtime": st.st_mtime, "size": st.st_size, "recorded": shorts.recorded_at(f),
                     "duration": shorts.clip_length(c, f)})
     return jsonify(out)
 
@@ -565,7 +573,22 @@ def bulk():
         if act in ("fav", "unfav", "rename"):
             lm = list_meta(p)
             if act == "rename":
-                lm["label"] = (b.get("label") or "").strip()[:80]
+                new = (b.get("label") or "").strip()[:80]
+                safe = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", new).strip(" .")[:80]
+                # the render is named after the clip, so two clips can't share a name
+                if safe and any(shorts.file_label(q).lower() == safe.lower() for q in Path(c["work_dir"]).iterdir()
+                                if q.is_dir() and q.name != n):
+                    return jsonify({"error": f'Another clip is already called "{new}"'}), 400
+                old = shorts.output_path(c, n)
+                lm["label"] = new
+                nxt = shorts.output_path(c, n, label=safe)
+                if old != nxt and old.exists() and not nxt.exists():   # rename the rendered file too
+                    try:
+                        old.rename(nxt)
+                        if old.with_suffix(".srt").exists():
+                            old.with_suffix(".srt").rename(nxt.with_suffix(".srt"))
+                    except OSError:
+                        pass
             else:
                 lm["fav"] = act == "fav"
             (p / "list.json").write_text(json.dumps(lm), encoding="utf-8")

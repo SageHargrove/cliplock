@@ -268,6 +268,7 @@
   .picklist { grid-auto-rows:max-content; }
   #picker .picklist { grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); flex:1 1 60%; }
   #picker .pickprev { flex:0 1 40%; }
+  .pickline { grid-column:1 / -1; border-top:2px dashed var(--acc); color:var(--acc); font-size:12px; padding-top:4px; text-align:center; }
   header .htab.on { box-shadow:0 0 0 2px var(--acc) inset; }
   dialog h4 { margin:16px 0 8px; font-size:12.5px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); }
   #gridImg { width:100%; border-radius:8px; margin-top:8px; display:none; }
@@ -349,7 +350,8 @@
 
 <dialog class="screen" id="picker">
   <h2 style="margin:0 0 4px">Pick clips</h2>
-  <div class="dim" style="margin-bottom:10px">New clips in your clip folder, newest first. Click one to watch it, tick the ones worth a short, then add them. Hidden clips stop showing up here.</div>
+  <div class="dim" style="margin-bottom:10px">New clips in your clip folder, newest first. Click one to watch it, tick the ones worth a short, then add them. Hidden clips stop showing up here.
+    <span id="pickLast" style="margin-left:8px;color:var(--acc)"></span></div>
   <div class="pickwrap">
     <div class="picklist" id="pickList"></div>
     <div class="pickprev"><video id="pickVid" controls playsinline></video><div class="dim" id="pickName"></div>
@@ -424,6 +426,11 @@ function removedToast(names){
     const r = await post('/api/clips/restore', {names}); toast(`Restored ${r.restored.length}`); refresh();
   }});
 }
+// "Dec 6, 2:04 PM" (adds the year when it isn't this year)
+function when(sec){
+  if(!sec) return ''; const d = new Date(sec * 1000), now = new Date();
+  return d.toLocaleString(undefined, {month:'short', day:'numeric', hour:'numeric', minute:'2-digit', ...(d.getFullYear() !== now.getFullYear() ? {year:'numeric'} : {})});
+}
 async function api(url, opt={}){ const r = await fetch(url, opt); const j = await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error || r.statusText); return j; }
 const post = (url, body) => api(url, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body||{})});
 const spkColor = i => '#' + (cfg.speaker_colors || ['FFFFFF'])[i % (cfg.speaker_colors || ['FFFFFF']).length];
@@ -486,7 +493,7 @@ function renderListHead(){
     const box = $('#bkRenameBox'), c = S.clips.find(x => listSel.has(x.name));
     box.style.display = ''; box.innerHTML = `<input id="bkName" placeholder="name shown in the list" value="${esc(c.label || '')}">`;
     const inp = $('#bkName'); inp.focus(); inp.select();
-    inp.onkeydown = async e => { e.stopPropagation(); if(e.key === 'Escape'){ box.style.display = 'none'; } if(e.key === 'Enter'){ await go('rename', {label: inp.value}); toast('Renamed'); listSel.clear(); refresh(); } };
+    inp.onkeydown = async e => { e.stopPropagation(); if(e.key === 'Escape'){ box.style.display = 'none'; } if(e.key === 'Enter'){ try { await go('rename', {label: inp.value}); toast('Renamed'); } catch(err){ toast(err.message); } listSel.clear(); refresh(); } };
   };
 }
 function renderList(){
@@ -505,7 +512,7 @@ function renderList(){
     const [cls, label] = S.busy.includes(c.name) ? ['busy','working...'] : c.long ? ['','game'] : c.up_to_date ? ['ok','rendered'] : c.has_output ? ['old','edited since render'] : ['','ready to edit'];
     const el = document.createElement('div'); el.className = 'clip' + (cur && cur.name===c.name ? ' sel' : '') + (listSel.has(c.name) ? ' picked' : '');
     el.innerHTML = `<img class="th" loading="lazy" alt="" src="/media/thumb/${encodeURIComponent(c.name)}?t=${c.thumb_t ?? 1}"><input type="checkbox" class="ck" ${listSel.has(c.name) ? 'checked' : ''} title="Select">
-      <div class="n">${c.fav ? '<span class="star">★</span>' : ''}${c.long ? '<span class="dim" title="full game (source for compilations)">▭ </span>' : ''}${c.comp ? '<span class="dim" title="compilation">⧉ </span>' : ''}${esc(c.label || c.name)}</div>${c.label ? `<div class="sub">${esc(c.name)}</div>` : ''}<span class="badge ${cls}">${label}</span>`;
+      <div class="n">${c.fav ? '<span class="star">★</span>' : ''}${c.long ? '<span class="dim" title="full game (source for compilations)">▭ </span>' : ''}${c.comp ? '<span class="dim" title="compilation">⧉ </span>' : ''}${esc(c.label || c.name)}</div>${c.label ? `<div class="sub">${esc(c.name)}</div>` : ''}${c.recorded ? `<div class="sub" title="when it was recorded">${when(c.recorded)}</div>` : ''}<span class="badge ${cls}">${label}</span>`;
     el.querySelector('.ck').onclick = e => { e.stopPropagation(); e.target.checked ? listSel.add(c.name) : listSel.delete(c.name); renderListHead(); el.classList.toggle('picked', e.target.checked); };
     el.onclick = () => openClip(c.name);
     el.oncontextmenu = e => { e.preventDefault(); clipMenu(c, e.clientX, e.clientY); };
@@ -532,7 +539,7 @@ function clipMenu(c, x, y){
       m.innerHTML = `<input placeholder="name shown in the list" value="${esc(c.label || c.name)}">`;
       const inp = m.querySelector('input'); inp.focus(); inp.select();
       inp.onkeydown = async e => { e.stopPropagation(); if(e.key === 'Escape') close();
-        if(e.key === 'Enter'){ await go('rename', {label: inp.value.trim() === c.name ? '' : inp.value.trim()}); close(); toast('Renamed'); refresh(); } };
+        if(e.key === 'Enter'){ try { await go('rename', {label: inp.value.trim() === c.name ? '' : inp.value.trim()}); toast('Renamed'); } catch(err){ toast(err.message); } close(); refresh(); } };
       return;
     }
     close();
@@ -567,6 +574,14 @@ function viewPick(i){
   $('#pickVid').src = '/media/inbox?path=' + encodeURIComponent(it.path); $('#pickVid').play().catch(()=>{});
   $('#pickName').textContent = `${it.name} · ${new Date(it.mtime * 1000).toLocaleString()}`;
 }
+// the time you last opened Pick clips, from before this run of cliplock (switching screens doesn't move it)
+let _pickLook;
+function lastPickLook(){
+  if(_pickLook === undefined){
+    try { _pickLook = +localStorage.getItem('pickLook') || 0; localStorage.setItem('pickLook', String(Date.now() / 1000)); } catch(e){ _pickLook = 0; }
+  }
+  return _pickLook;
+}
 async function openPicker(){
   try { pickItems = await api('/api/inbox'); }
   catch(e){ toast(e.message); if(/Settings/.test(e.message)) openSettings(); return; }
@@ -576,8 +591,15 @@ async function openPicker(){
   $('#pickList').innerHTML = pickItems.length ? pickItems.map((it, i) => `<div class="pick${picked.has(i) ? ' on' : ''}" data-i="${i}">
       <img loading="lazy" src="/media/inbox-thumb?path=${encodeURIComponent(it.path)}" alt="">
       <input type="checkbox" data-i="${i}" ${picked.has(i) ? 'checked' : ''}><span class="len">${len(it.duration)}</span>
-      <div class="meta"><b title="${it.name.replace(/"/g,'&quot;')}">${it.name.replace(/</g,'&lt;')}</b><span class="dim">${new Date(it.mtime * 1000).toLocaleDateString()}</span></div></div>`).join('')
+      <div class="meta"><b title="${it.name.replace(/"/g,'&quot;')}">${it.name.replace(/</g,'&lt;')}</b><span class="dim">${when(it.recorded || it.mtime)}</span></div></div>`).join('')
     : '<div class="dim">No new clips in your clip folder.</div>';
+  // where you left off: clips recorded since you last opened Pick clips are above the line
+  const last = lastPickLook(), fresh = last ? pickItems.filter(it => (it.recorded || it.mtime) > last).length : 0;
+  $('#pickLast').innerHTML = last ? `Last time you looked: <b>${when(last)}</b> · ${fresh} new since then` : '';
+  if(last && fresh && fresh < pickItems.length){
+    const first = $('#pickList').querySelector(`.pick[data-i="${fresh}"]`);
+    first?.insertAdjacentHTML('beforebegin', `<div class="pickline">↑ new since you last looked (${when(last)}) · older ↓</div>`);
+  }
   $('#pickList').querySelectorAll('.pick').forEach(el => el.onclick = e => {
     const i = +el.dataset.i;
     if(e.target.tagName === 'INPUT'){ e.target.checked ? (picked.add(i), pickedPaths.add(pickItems[i].path)) : (picked.delete(i), pickedPaths.delete(pickItems[i].path));
@@ -799,8 +821,13 @@ function renderMain(){
     b.replaceWith(inp); inp.focus(); inp.select();
     let done = false;
     const finish = async ok => { if(done) return; done = true; const v = inp.value.trim();
-      if(ok && v !== (was || cur.name)){ await post('/api/clips/bulk', {action:'rename', names:[cur.name], label: v === cur.name ? '' : v}); const c = S?.clips.find(x => x.name === cur.name); if(c) c.label = v === cur.name ? '' : v; toast('Renamed'); refresh(); }
-      const nb = document.createElement('b'); nb.id = 'clipName'; nb.title = 'Click to rename'; nb.textContent = (ok && v) ? v : (was || cur.name); inp.replaceWith(nb); nb.onclick = renameClip; };
+      let saved = false;
+      if(ok && v !== (was || cur.name)){
+        try { await post('/api/clips/bulk', {action:'rename', names:[cur.name], label: v === cur.name ? '' : v}); saved = true;
+          const c = S?.clips.find(x => x.name === cur.name); if(c) c.label = v === cur.name ? '' : v; toast('Renamed (the rendered file too)'); refresh(); }
+        catch(err){ toast(err.message); }
+      }
+      const nb = document.createElement('b'); nb.id = 'clipName'; nb.title = 'Click to rename'; nb.textContent = saved && v ? v : (was || cur.name); inp.replaceWith(nb); nb.onclick = renameClip; };
     inp.onkeydown = e => { e.stopPropagation(); if(e.key === 'Enter') finish(true); if(e.key === 'Escape') finish(false); };
     inp.onblur = () => finish(true);
   };

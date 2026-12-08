@@ -1557,10 +1557,33 @@ def is_long(wd):
         return False
 
 
-def output_path(cfg, name):
-    long = is_long(Path(cfg["work_dir"]) / name)
+def file_label(wd):
+    """The name you gave a clip, made safe for a file name ("" if you haven't named it)."""
+    try:
+        lab = json.loads((Path(wd) / "list.json").read_text(encoding="utf-8")).get("label") or ""
+    except (OSError, ValueError):
+        lab = ""
+    return re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", lab).strip(" .")[:80]
+
+
+def output_path(cfg, name, label=None):
+    """Where the render goes. A clip you named renders as "<your name>.mp4", so it's ready to upload as is."""
+    wd = Path(cfg["work_dir"]) / name
+    long = is_long(wd)
     sub = UP_DIRS["long"] if long else UP_DIRS["comp"] if name.startswith("comp_") else UP_DIRS["short"]
-    return (Path(cfg["output_dir"]) / sub / f"{name}_{'youtube' if long else 'short'}.mp4").resolve()
+    lab = file_label(wd) if label is None else label
+    plain = Path(cfg["output_dir"]) / sub / f"{name}_{'youtube' if long else 'short'}.mp4"
+    if not lab:
+        return plain.resolve()
+    out = Path(cfg["output_dir"]) / sub / f"{lab}.mp4"
+    if label is None and not out.exists() and plain.exists():   # rendered before it was named: give it the name now
+        try:
+            plain.rename(out)
+            if plain.with_suffix(".srt").exists():
+                plain.with_suffix(".srt").rename(out.with_suffix(".srt"))
+        except OSError:
+            return plain.resolve()
+    return out.resolve()
 
 
 def srt_time(t):
