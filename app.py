@@ -54,9 +54,27 @@ def run_jobs(q):
             j["status"], j["msg"] = "error", str(e)
 
 
+def posted_from_done_names(c):
+    """Clips you'd named "done", "done2"... were marked as posted by name: make them Posted and drop the name."""
+    for p in Path(c["work_dir"]).iterdir():
+        lm = list_meta(p) if p.is_dir() else {}
+        if not re.fullmatch(r"done\s*\d*", (lm.get("label") or "").strip(), re.I):
+            continue
+        named = shorts.output_path(c, p.name)
+        lm["label"], lm["posted"] = "", True
+        (p / "list.json").write_text(json.dumps(lm), encoding="utf-8")
+        plain = shorts.output_path(c, p.name, label="")
+        try:
+            if named.exists() and not plain.exists():
+                named.rename(plain)
+        except OSError:
+            pass
+
+
 def worker():
     try:
         shorts.migrate_library(cfg())
+        posted_from_done_names(cfg())
     except Exception:
         pass
     try:
@@ -91,7 +109,7 @@ def clip_info(c, name):
     return {"name": name, "source": meta["source"], "title": meta.get("title", ""), "layout": meta.get("layout"),
             "normalize": bool(meta.get("normalize")), "has_output": out.exists(),
             "up_to_date": rendered, "output": str(out), "mtime": (p / "clip.json").stat().st_mtime,
-            "fav": bool(lm.get("fav")), "label": lm.get("label") or "", "long": meta.get("kind") == "long",
+            "fav": bool(lm.get("fav")), "posted": bool(lm.get("posted")), "label": lm.get("label") or "", "long": meta.get("kind") == "long",
             "comp": meta.get("kind") == "comp", "thumb_t": thumb_time(c, meta), "recorded": recorded(meta)}
 
 
@@ -570,6 +588,11 @@ def bulk():
     busy, done, skipped = busy_names(), [], []
     for n in names:
         p = Path(c["work_dir"]) / n
+        if act in ("post", "unpost"):
+            lm = list_meta(p)
+            lm["posted"] = act == "post"
+            (p / "list.json").write_text(json.dumps(lm), encoding="utf-8")
+            continue
         if act in ("fav", "unfav", "rename"):
             lm = list_meta(p)
             if act == "rename":

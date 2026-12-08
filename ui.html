@@ -32,6 +32,7 @@
   #list { display:flex; flex-direction:column; gap:6px; }
   .clip { position:relative; padding-left:34px; }
   .clip .th { display:none; }
+  .clip.posted { opacity:.5; } .clip.posted:hover { opacity:.85; }
   /* library: the clip list is its own full-width screen; opening a clip gives the editor the whole window */
   .wrap.lib main { display:none; }
   .wrap.lib aside { width:auto; flex:1; border-right:none; padding:16px 20px; }
@@ -457,17 +458,19 @@ setInterval(refresh, 1500);
 
 // ---------- clip list: filter, tick, bulk actions ----------
 let listSel = new Set(), listFilter = 'all';
-const shownClips = () => S.clips.filter(c => listFilter === 'fav' ? c.fav : listFilter === 'todo' ? !c.up_to_date : true)
-  .sort((a, b) => (b.fav - a.fav) || (b.mtime - a.mtime));
+// posted clips sink to the end and fade, so what's left to do is up top
+const shownClips = () => S.clips.filter(c => listFilter === 'fav' ? c.fav : listFilter === 'todo' ? !c.up_to_date && !c.posted
+    : listFilter === 'posted' ? c.posted : listFilter === 'all' ? true : true)
+  .sort((a, b) => (a.posted - b.posted) || (b.fav - a.fav) || (b.mtime - a.mtime));
 function renderListHead(){
   const h = $('#listHead'); if(!S) return;
   listSel = new Set([...listSel].filter(n => S.clips.some(c => c.name === n)));
-  const filt = `<div class="lfilt">${[['all','All'],['fav','★ Favs'],['todo','To render']].map(([k, n]) => `<button data-f="${k}" class="${listFilter === k ? 'on' : ''}">${n}</button>`).join('')}</div>`;
+  const filt = `<div class="lfilt">${[['all','All'],['fav','★ Favs'],['todo','To render'],['posted','✓ Posted']].map(([k, n]) => `<button data-f="${k}" class="${listFilter === k ? 'on' : ''}">${n}</button>`).join('')}</div>`;
   let bulk = '';
   if(listSel.size){
     const sel = S.clips.filter(c => listSel.has(c.name)), allFav = sel.every(c => c.fav);
     bulk = `<div class="bulk"><b>${listSel.size} selected</b><div style="flex:1"></div><button id="bkNone" title="Clear selection">✕</button>
-      <button id="bkFav">${allFav ? '☆ Unfavorite' : '★ Favorite'}</button><button id="bkRender">Render</button><button id="bkComp" title="Add these clips (their kept part) to a compilation">+ Compilation</button>
+      <button id="bkFav">${allFav ? '☆ Unfavorite' : '★ Favorite'}</button><button id="bkRender">Render</button><button id="bkPost">${sel.every(c => c.posted) ? 'Not posted' : '✓ Posted'}</button><button id="bkComp" title="Add these clips (their kept part) to a compilation">+ Compilation</button>
       ${listSel.size === 1 ? '<button id="bkRename">Rename</button>' : ''}<button id="bkDel">Remove</button>
       <button id="bkAll">Select all</button><div id="bkRenameBox" style="width:100%;display:none"></div></div>`;
   }
@@ -483,6 +486,7 @@ function renderListHead(){
   $('#bkAll').onclick = () => { shownClips().forEach(c => listSel.add(c.name)); renderListHead(); renderList(); };
   $('#bkFav').onclick = async () => { await go(S.clips.filter(c => listSel.has(c.name)).every(c => c.fav) ? 'unfav' : 'fav'); refresh(); };
   $('#bkComp').onclick = () => openClipThis({clips:[...listSel]});
+  $('#bkPost').onclick = async () => { const un = S.clips.filter(c => listSel.has(c.name)).every(c => c.posted); await go(un ? 'unpost' : 'post'); toast(un ? 'Marked not posted' : 'Marked posted'); listSel.clear(); refresh(); };
   $('#bkRender').onclick = async () => { if(cur && listSel.has(cur.name) && dirty) await save(); await go('render'); toast(`Rendering ${listSel.size} clip(s)...`); refresh(); };
   $('#bkDel').onclick = async () => {
     const r = await go('remove');
@@ -506,13 +510,13 @@ function renderList(){
     <span class="badge busy">${w.status === 'running' ? (esc(w.msg) || 'working…') : `queued (${i + 1 - working.filter(x => x.status === 'running').length} in line)`}</span></div>`).join('');
   if(!S.clips.length){ l.innerHTML = wHtml || '<div class="dim" style="padding:6px">No clips yet. Hit Pick clips up top.</div>'; return; }
   const list = shownClips();
-  if(!list.length){ l.innerHTML = wHtml + `<div class="dim" style="padding:6px">${listFilter === 'fav' ? 'No favorites yet. Tick clips and hit ★ Favorite.' : 'Everything is rendered.'}</div>`; return; }
+  if(!list.length){ l.innerHTML = wHtml + `<div class="dim" style="padding:6px">${listFilter === 'fav' ? 'No favorites yet. Tick clips and hit ★ Favorite.' : listFilter === 'posted' ? 'Nothing marked posted yet. Right-click a clip > Mark posted.' : 'Everything is rendered.'}</div>`; return; }
   l.innerHTML = wHtml;
   for(const c of list){
     const [cls, label] = S.busy.includes(c.name) ? ['busy','working...'] : c.long ? ['','game'] : c.up_to_date ? ['ok','rendered'] : c.has_output ? ['old','edited since render'] : ['','ready to edit'];
-    const el = document.createElement('div'); el.className = 'clip' + (cur && cur.name===c.name ? ' sel' : '') + (listSel.has(c.name) ? ' picked' : '');
+    const el = document.createElement('div'); el.className = 'clip' + (cur && cur.name===c.name ? ' sel' : '') + (listSel.has(c.name) ? ' picked' : '') + (c.posted ? ' posted' : '');
     el.innerHTML = `<img class="th" loading="lazy" alt="" src="/media/thumb/${encodeURIComponent(c.name)}?t=${c.thumb_t ?? 1}"><input type="checkbox" class="ck" ${listSel.has(c.name) ? 'checked' : ''} title="Select">
-      <div class="n">${c.fav ? '<span class="star">★</span>' : ''}${c.long ? '<span class="dim" title="full game (source for compilations)">▭ </span>' : ''}${c.comp ? '<span class="dim" title="compilation">⧉ </span>' : ''}${esc(c.label || c.name)}</div>${c.recorded ? `<div class="sub" title="when it was recorded">${when(c.recorded)}</div>` : ''}<span class="badge ${cls}">${label}</span>`;
+      <div class="n">${c.fav ? '<span class="star">★</span>' : ''}${c.long ? '<span class="dim" title="full game (source for compilations)">▭ </span>' : ''}${c.comp ? '<span class="dim" title="compilation">⧉ </span>' : ''}${esc(c.label || c.name)}</div>${c.posted ? '<div class="sub" style="color:#7bd88f">✓ posted</div>' : ''}${c.recorded ? `<div class="sub" title="when it was recorded">${when(c.recorded)}</div>` : ''}<span class="badge ${cls}">${label}</span>`;
     el.querySelector('.ck').onclick = e => { e.stopPropagation(); e.target.checked ? listSel.add(c.name) : listSel.delete(c.name); renderListHead(); el.classList.toggle('picked', e.target.checked); };
     el.onclick = () => openClip(c.name);
     el.oncontextmenu = e => { e.preventDefault(); clipMenu(c, e.clientX, e.clientY); };
@@ -525,7 +529,7 @@ function clipMenu(c, x, y){
   document.querySelector('#ctxMenu')?.remove();
   const m = document.createElement('div'); m.id = 'ctxMenu';
   m.innerHTML = `<button data-a="open">Open</button><button data-a="rename">Rename…</button>
-    <button data-a="fav">${c.fav ? '☆ Unfavorite' : '★ Favorite'}</button><button data-a="render">Render</button>
+    <button data-a="fav">${c.fav ? '☆ Unfavorite' : '★ Favorite'}</button><button data-a="post">${c.posted ? 'Mark not posted' : '✓ Mark posted'}</button><button data-a="render">Render</button>
     <button data-a="comp">+ Compilation</button>${c.has_output ? '<button data-a="reveal">📂 Show file</button>' : ''}<button data-a="remove" class="danger">Remove</button>`;
   document.body.appendChild(m);
   m.style.left = Math.min(x, innerWidth - 200) + 'px'; m.style.top = Math.min(y, innerHeight - m.offsetHeight - 8) + 'px';
@@ -545,6 +549,7 @@ function clipMenu(c, x, y){
     close();
     if(a === 'open') return openClip(c.name);
     if(a === 'fav'){ await go(c.fav ? 'unfav' : 'fav'); return refresh(); }
+    if(a === 'post'){ await go(c.posted ? 'unpost' : 'post'); toast(c.posted ? 'Marked not posted' : 'Marked posted'); return refresh(); }
     if(a === 'render'){ if(cur && cur.name === c.name && dirty) await save(); await go('render'); toast('Rendering...'); return refresh(); }
     if(a === 'comp') return openClipThis({clips:[c.name]});
     if(a === 'reveal'){ const r = await post(`/api/reveal/${encodeURIComponent(c.name)}`); if(r.error) toast(r.error); return; }
