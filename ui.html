@@ -46,6 +46,7 @@
   .wrap:not(.lib) .libhead { display:none; }
   .wrap.edit aside { display:none; }
   .edtop { display:flex; align-items:center; gap:8px; margin-bottom:12px; }
+  #clipName { cursor:text; border-bottom:1px dashed transparent; } #clipName:hover { border-bottom-color:var(--dim); }
   .edtop b { font-size:15px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   #ctxMenu { position:fixed; z-index:40; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:5px; display:flex; flex-direction:column; gap:2px; min-width:190px; box-shadow:0 6px 20px #0008; }
   #ctxMenu button { text-align:left; padding:5px 10px; font-size:13px; border:none; background:none; }
@@ -657,7 +658,7 @@ function renderMain(){
   m.innerHTML = `
   <div class="edtop"><button id="backLib" title="Back to all clips (Esc)">← Clips</button>
     <button id="prevClip" title="Previous clip">‹</button><button id="nextClip" title="Next clip">›</button>
-    <b>${esc((S?.clips.find(c => c.name === cur.name)?.label) || cur.name)}</b></div>
+    <b id="clipName" title="Click to rename">${esc((S?.clips.find(c => c.name === cur.name)?.label) || cur.name)}</b><span class="dim" style="font-size:12px">✎</span></div>
   <div class="editor">
     <div class="col-prev">
       <div class="tabs"><button id="tSrc">Edit preview</button><button id="tOut">Rendered short</button>
@@ -792,6 +793,18 @@ function renderMain(){
   $('#hookPlay').onclick = () => { if(!cur.hook) return; const v = $('#vid'); seek(cur.hook.s); ensureAudio(); v.play(); clearTimeout(window._hk);
     window._hk = setTimeout(() => v.pause(), cur.hook.len * 1000); };
   window.setHook = () => { cur.hook = {s:+$('#vid').currentTime.toFixed(2), len:hookLen()}; markDirty(); renderTimeline(); toast('Hook set: this plays first, then the clip from the start'); };
+  const renameClip = () => {
+    const b = $('#clipName'), was = (S?.clips.find(c => c.name === cur.name)?.label) || '';
+    const inp = document.createElement('input'); inp.value = was || cur.name; inp.style.cssText = 'font-size:15px;font-weight:700;min-width:260px';
+    b.replaceWith(inp); inp.focus(); inp.select();
+    let done = false;
+    const finish = async ok => { if(done) return; done = true; const v = inp.value.trim();
+      if(ok && v !== (was || cur.name)){ await post('/api/clips/bulk', {action:'rename', names:[cur.name], label: v === cur.name ? '' : v}); const c = S?.clips.find(x => x.name === cur.name); if(c) c.label = v === cur.name ? '' : v; toast('Renamed'); refresh(); }
+      const nb = document.createElement('b'); nb.id = 'clipName'; nb.title = 'Click to rename'; nb.textContent = (ok && v) ? v : (was || cur.name); inp.replaceWith(nb); nb.onclick = renameClip; };
+    inp.onkeydown = e => { e.stopPropagation(); if(e.key === 'Enter') finish(true); if(e.key === 'Escape') finish(false); };
+    inp.onblur = () => finish(true);
+  };
+  $('#clipName').onclick = renameClip;
   $('#backLib').onclick = goLibrary; $('#prevClip').onclick = () => stepClip(-1); $('#nextClip').onclick = () => stepClip(1);
   $('#title').value = cur.title || ''; $('#layout').value = cur.layout || cfg.layout; $('#norm').checked = !!cur.normalize; $('#spkOn').checked = !!cur.spikes;
   $('#spkWrap').style.display = cur.kind === 'long' ? 'none' : '';
@@ -1061,8 +1074,14 @@ function snapT(t, exclude){
 function setupTimeline(){
   const tl = $('#tl');
   const tAt = e => { const r = tl.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * cur.duration; };
+  tl.addEventListener('contextmenu', e => { e.preventDefault(); timelineMenu(snapT(tAt(e)), e.clientX, e.clientY); });
   let drag = null;
   tl.addEventListener('pointerdown', e => {
+    if(e.button === 2){   // right-click: pick the part under the cursor, the menu does the rest
+      const t = tAt(e), i = segs.findIndex(g => t >= g.s && t < g.e);
+      if(i >= 0 && !sel.has(i)){ sel = new Set([i]); renderTimeline(); }
+      return;
+    }
     tl.setPointerCapture(e.pointerId);
     const h = e.target.closest('.handle');
     if(h){ drag = {type:'handle', i:+h.dataset.i}; activeEdge = +h.dataset.i; renderTimeline(); return; }
@@ -1165,6 +1184,36 @@ function jumpCut(dir){
   const t = $('#vid').currentTime, cuts = segs.map(g => g.s).concat(cur.duration);
   const c = dir > 0 ? cuts.find(x => x > t + 0.05) : [...cuts].reverse().find(x => x < t - 0.05);
   if(c != null) seek(c);
+}
+
+// right-click on the timeline: the cut tools for the spot you clicked
+function timelineMenu(t, x, y){
+  document.querySelector('#ctxMenu')?.remove();
+  const ss = [...sel], parts = ss.map(i => segs[i]).filter(Boolean), removed = parts.length && parts.every(g => !g.keep);
+  const many = parts.length > 1 ? ` (${parts.length} parts)` : '';
+  const m = document.createElement('div'); m.id = 'ctxMenu';
+  m.innerHTML = `<button data-a="split">Split here <span class="dim">Ctrl+B</span></button>
+    <button data-a="left">Cut everything left of here <span class="dim">Q</span></button>
+    <button data-a="right">Cut everything right of here <span class="dim">W</span></button>
+    ${parts.length ? `<button data-a="toggle" class="${removed ? '' : 'danger'}">${removed ? 'Restore this part' : 'Delete this part'}${many}</button>` : ''}
+    ${parts.length === 1 && ss[0] + 1 < segs.length ? '<button data-a="merge">Merge with the next part</button>' : ''}
+    ${cur.kind !== 'long' ? '<button data-a="hook">⚡ Hook here</button>' : ''}
+    <button data-a="clip">✂ Clip this, ending here</button>`;
+  document.body.appendChild(m);
+  m.style.left = Math.min(x, innerWidth - 240) + 'px'; m.style.top = Math.min(y, innerHeight - m.offsetHeight - 8) + 'px';
+  const close = () => { m.remove(); document.removeEventListener('pointerdown', out, true); };
+  const out = e => { if(!m.contains(e.target)) close(); };
+  setTimeout(() => document.addEventListener('pointerdown', out, true), 0);
+  m.querySelectorAll('button').forEach(b => b.onclick = () => {
+    close(); const a = b.dataset.a;
+    if(a === 'split'){ seek(t); splitAt(t, true); }
+    if(a === 'left'){ seek(t); trimAt('in'); }
+    if(a === 'right'){ seek(t); trimAt('out'); }
+    if(a === 'toggle') toggleCut();
+    if(a === 'merge') mergeSel();
+    if(a === 'hook'){ seek(t); window.setHook && setHook(); }
+    if(a === 'clip'){ seek(t); openClipThis({clip:cur.name, t}); }
+  });
 }
 
 // ---------- undo / redo ----------
