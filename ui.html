@@ -512,7 +512,7 @@ function renderList(){
     const [cls, label] = S.busy.includes(c.name) ? ['busy','working...'] : c.long ? ['','game'] : c.up_to_date ? ['ok','rendered'] : c.has_output ? ['old','edited since render'] : ['','ready to edit'];
     const el = document.createElement('div'); el.className = 'clip' + (cur && cur.name===c.name ? ' sel' : '') + (listSel.has(c.name) ? ' picked' : '');
     el.innerHTML = `<img class="th" loading="lazy" alt="" src="/media/thumb/${encodeURIComponent(c.name)}?t=${c.thumb_t ?? 1}"><input type="checkbox" class="ck" ${listSel.has(c.name) ? 'checked' : ''} title="Select">
-      <div class="n">${c.fav ? '<span class="star">★</span>' : ''}${c.long ? '<span class="dim" title="full game (source for compilations)">▭ </span>' : ''}${c.comp ? '<span class="dim" title="compilation">⧉ </span>' : ''}${esc(c.label || c.name)}</div>${c.label ? `<div class="sub">${esc(c.name)}</div>` : ''}${c.recorded ? `<div class="sub" title="when it was recorded">${when(c.recorded)}</div>` : ''}<span class="badge ${cls}">${label}</span>`;
+      <div class="n">${c.fav ? '<span class="star">★</span>' : ''}${c.long ? '<span class="dim" title="full game (source for compilations)">▭ </span>' : ''}${c.comp ? '<span class="dim" title="compilation">⧉ </span>' : ''}${esc(c.label || c.name)}</div>${c.recorded ? `<div class="sub" title="when it was recorded">${when(c.recorded)}</div>` : ''}<span class="badge ${cls}">${label}</span>`;
     el.querySelector('.ck').onclick = e => { e.stopPropagation(); e.target.checked ? listSel.add(c.name) : listSel.delete(c.name); renderListHead(); el.classList.toggle('picked', e.target.checked); };
     el.onclick = () => openClip(c.name);
     el.oncontextmenu = e => { e.preventDefault(); clipMenu(c, e.clientX, e.clientY); };
@@ -824,7 +824,7 @@ function renderMain(){
       let saved = false;
       if(ok && v !== (was || cur.name)){
         try { await post('/api/clips/bulk', {action:'rename', names:[cur.name], label: v === cur.name ? '' : v}); saved = true;
-          const c = S?.clips.find(x => x.name === cur.name); if(c) c.label = v === cur.name ? '' : v; toast('Renamed (the rendered file too)'); refresh(); }
+          const c = S?.clips.find(x => x.name === cur.name); if(c) c.label = v === cur.name ? '' : v; toast('Renamed'); refresh(); }
         catch(err){ toast(err.message); }
       }
       const nb = document.createElement('b'); nb.id = 'clipName'; nb.title = 'Click to rename'; nb.textContent = saved && v ? v : (was || cur.name); inp.replaceWith(nb); nb.onclick = renameClip; };
