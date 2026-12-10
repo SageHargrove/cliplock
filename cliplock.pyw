@@ -109,7 +109,7 @@ def main():
 
     import app   # imported after updating so new code is what runs
     app.stop_old_instance(PORT)
-    threading.Thread(target=app.worker, daemon=True).start()
+    app.start_workers()
     threading.Thread(target=lambda: app.app.run(host="127.0.0.1", port=PORT, debug=False, threaded=True),
                      daemon=True).start()
     for _ in range(100):

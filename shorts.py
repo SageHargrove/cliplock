@@ -569,12 +569,19 @@ def cam_files(cfg):
 def find_cam(cfg, meta):
     """The cam recording covering this clip, and where in it the clip starts. Statlocker names a clip by the moment it
     was saved, which is the clip's end, so the clip starts that minus its length."""
-    if meta.get("kind") in ("long", "comp"):
+    if meta.get("kind") == "long":
         return None
     src = Path(meta["source"])
     try:
-        dur = probe(cfg, src)[2]
+        w, h, dur, _ = probe(cfg, src)
     except Exception:
+        return None
+    rect = cfg.get("cam_rect")
+    if rect:
+        x, y, rw, rh = [int(v * size) // 2 * 2 for v, size in zip(rect, (w,h,w,h))]
+        if min(rw, rh) >= 2 and x >= 0 and y >= 0 and x + rw <= w and y + rh <= h:
+            return {"path": str(src), "off": 0, "w": w, "h": h, "region": [x,y,rw,rh]}
+    if meta.get("kind") == "comp":
         return None
     t0 = recorded_at(src) - dur + float(cfg.get("cam_offset") or 0) + float(meta.get("cam_offset") or 0)
     for c in cam_files(cfg):
@@ -583,16 +590,25 @@ def find_cam(cfg, meta):
     return None
 
 
-def cam_geometry(cfg, layout, w, h, cw, ch):
+def cam_geometry(cfg, layout, w, h, cw, ch, region=None):
     """Where the facecam sits on the short, and the part of the camera picture it shows."""
-    ar = CAM_SHAPES.get(cfg.get("cam_shape"), 16 / 9)
+    x0, y0, cw, ch = region or (0, 0, cw, ch)
+    if layout == "stack" and cfg.get("cam_fit") == "below":
+        stack = stack_geometry(cfg, w, h)
+        y = stack["gy"] + stack["gh"]
+        space = 1920 - y
+        scale = min(1080 / cw, space / ch)
+        ow, oh = max(2, int(cw * scale) // 2 * 2), max(2, int(ch * scale) // 2 * 2)
+        return {"x": (1080-ow)//2, "y": y+(space-oh)//2, "w": ow, "h": oh,
+                "src": [x0, y0, cw, ch], "panel_y": y}
+    ar = cw / ch if region else CAM_SHAPES.get(cfg.get("cam_shape"), 16 / 9)
     ow = int(cfg.get("cam_width", 420)) // 2 * 2
     oh = int(ow / ar) // 2 * 2
     if cw / ch > ar:
         sh, sw = ch // 2 * 2, int(ch * ar) // 2 * 2
     else:
         sw, sh = cw // 2 * 2, int(cw / ar) // 2 * 2
-    src = [(cw - sw) // 2, (ch - sh) // 2, sw, sh]
+    src = [x0 + (cw - sw) // 2, y0 + (ch - sh) // 2, sw, sh]
     if layout == "stack":
         x, y = 1080 - ow - 24, stack_geometry(cfg, w, h)["gy"] + 24
     else:
@@ -1625,6 +1641,11 @@ def stamp(wd, cfg=None):
     meta.pop("rendered", None)
     style = {k: (cfg or load_cfg()).get(k) for k in DEFAULTS if k.startswith(("caption", "title", "speaker", "stack",
                                                                                "items", "game", "hp", "brand", "shop", "positions", "spikes", "cam"))}
+    camera = cfg or load_cfg()
+    if camera.get("cam_rect"):
+        style["cam_rect"] = camera["cam_rect"]
+    if camera.get("cam_fit") == "below":
+        style["cam_fit"] = "below"
     blob = json.dumps([read_captions(wd), meta, style, read_shop(wd)], sort_keys=True).encode()
     return hashlib.sha1(blob).hexdigest()
 
@@ -1689,20 +1710,29 @@ def render(cfg, name, log=print):
     else:
         shop = out_ranges(ensure_shop(cfg, wd, src))
         dead = out_ranges(ensure_dead(cfg, wd, src))
-        g += layout_graph(cfg, layout, w, h, "vc", shop, spikes=has_spikes_hud(cfg, wd, src), dead=dead)
-        bg = brand_geometry(cfg, layout, meta.get("title", ""))
         cam = find_cam(cfg, meta) if meta.get("cam", True) else None
+        video = "vc"
+        if cam and cam.get("region"):
+            g.append("[vc]split=2[gameplay][camcut]")
+            video = "gameplay"
+        g += layout_graph(cfg, layout, w, h, video, shop, spikes=has_spikes_hud(cfg, wd, src), dead=dead)
+        bg = brand_geometry(cfg, layout, meta.get("title", ""))
         if cam:   # each kept part (hook included) cut from the cam recording at the same moment, own input = fast seek
-            cg = cam_geometry(cfg, layout, w, h, cam["w"], cam["h"])
-            parts = []
-            for i, k in enumerate(ks):
-                ci = inputs.count("-i")
-                inputs += ["-ss", f"{max(0.0, k['s'] + cam['off']):.3f}", "-t", f"{k['e'] - k['s']:.3f}", "-i", cam["path"]]
-                g.append(f"[{ci}:v]setpts=PTS-STARTPTS[cm{i}]")
-                parts.append(f"[cm{i}]")
+            cg = cam_geometry(cfg, layout, w, h, cam["w"], cam["h"], cam.get("region"))
+            if not cam.get("region"):
+                parts = []
+                for i, k in enumerate(ks):
+                    ci = inputs.count("-i")
+                    inputs += ["-ss", f"{max(0.0, k['s'] + cam['off']):.3f}", "-t", f"{k['e'] - k['s']:.3f}", "-i", cam["path"]]
+                    g.append(f"[{ci}:v]setpts=PTS-STARTPTS[cm{i}]")
+                    parts.append(f"[cm{i}]")
+                g.append("".join(parts) + f"concat=n={len(parts)}:v=1:a=0[camcut]")
             sx, sy, sw, sh = cg["src"]
-            g.append("".join(parts) + f"concat=n={len(parts)}:v=1:a=0,crop={sw}:{sh}:{sx}:{sy},scale={cg['w']}:{cg['h']},setsar=1[camv]")
-            g.append(f"[pre][camv]overlay={cg['x']}:{cg['y']}:eof_action=pass[precam]")
+            g.append(f"[camcut]crop={sw}:{sh}:{sx}:{sy},scale={cg['w']}:{cg['h']},setsar=1[camv]")
+            if "panel_y" in cg:
+                g.append(f"[pre]drawbox=x=0:y={cg['panel_y']}:w=iw:h={1920-cg['panel_y']}:color=black:t=fill[panel]")
+                pre = "panel"
+            g.append(f"[{pre}][camv]overlay={cg['x']}:{cg['y']}:eof_action=pass[precam]")
             pre = "precam"
     if bg and bg["logo"]:
         lg = bg["logo"]

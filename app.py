@@ -1,5 +1,7 @@
 """cliplock: local app for turning clips into captioned shorts.  Run: python app.py  (or double-click cliplock.bat)"""
 import json
+import math
+import uuid
 import re
 import os
 import queue
@@ -84,6 +86,11 @@ def worker():
     run_jobs(job_q)
 
 
+def start_workers():
+    threading.Thread(target=worker, daemon=True).start()
+    threading.Thread(target=run_jobs, args=(quick_q,), daemon=True).start()
+
+
 def wd(name):
     p = Path(cfg()["work_dir"]) / name
     if not (p / "clip.json").exists():
@@ -122,12 +129,12 @@ def recorded(meta):
 
 def cam_geo(c, meta, w, h):
     cam = shorts.find_cam(c, meta)
-    return {lay: shorts.cam_geometry(c, lay, w, h, cam["w"], cam["h"]) for lay in ("crop", "stack")} if cam else None
+    return {lay: shorts.cam_geometry(c, lay, w, h, cam["w"], cam["h"], cam.get("region")) for lay in ("crop", "stack")} if cam else None
 
 
 def cam_info(c, meta):
     cam = shorts.find_cam(c, meta)
-    return {"off": cam["off"], "w": cam["w"], "h": cam["h"], "file": Path(cam["path"]).name} if cam else None
+    return {"off": cam["off"], "w": cam["w"], "h": cam["h"], "embedded": bool(cam.get("region")), "file": Path(cam["path"]).name} if cam else None
 
 
 def thumb_time(c, meta):
@@ -508,7 +515,7 @@ def clip_geometry(name):
     meta = shorts.load_meta(p)
     w, h, _, _ = shorts.probe(c, meta["source"])
     title = request.args.get("title", meta.get("title", ""))
-    return jsonify({"camgeo": cam_geo(c, meta, w, h),
+    return jsonify({"cam": cam_info(c, meta), "camgeo": cam_geo(c, meta, w, h),
                     "stack": shorts.stack_geometry(c, w, h, shorts.has_spikes_hud(c, p, meta["source"])),
                     "hp": {lay: shorts.hp_geometry(c, lay, w, h) for lay in ("crop", "stack")},
                     "brand": {lay: shorts.brand_geometry(c, lay, title) for lay in ("crop", "stack")}})
@@ -519,6 +526,39 @@ def render_clip(name):
     wd(name)
     add_job("render", name, lambda j: shorts.render(cfg(), name, log=lambda m: j.update(msg=m)))
     return jsonify({"ok": True})
+
+
+@app.post("/api/clip/<name>/moment")
+def create_moment(name):
+    c = cfg()
+    meta = shorts.load_meta(wd(name))
+    src = meta["source"]
+    duration = shorts.probe(c, src)[2]
+    body = request.get_json() or {}
+    try:
+        start, end = float(body["s"]), float(body["e"])
+    except (KeyError, TypeError, ValueError):
+        return jsonify(error="Enter a start and end time in seconds."), 400
+    if not (math.isfinite(start) and math.isfinite(end) and 0 <= start < end <= duration + 0.01):
+        return jsonify(error="Choose a section inside the video with the end after the start."), 400
+    end = min(end, duration)
+    if end - start < 0.05:
+        return jsonify(error="Choose at least 0.05 seconds of video."), 400
+    folder = Path(c["work_dir"]) / "_moments"
+    folder.mkdir(exist_ok=True)
+    clip = folder / f"moment_{name[:28]}_{int(start)}s_{uuid.uuid4().hex[:8]}.mp4"
+    try:
+        subprocess.run([c["ffmpeg"], "-nostdin", "-v", "error", "-ss", str(start), "-i", src,
+                        "-t", str(end - start), "-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264",
+                        "-preset", "veryfast", "-crf", "17", "-c:a", "aac", "-b:a", "192k",
+                        str(clip)], check=True, **shorts.NOWIN)
+        recorded_end = shorts.recorded_at(src) - duration + end
+        os.utime(clip, (time.time(), recorded_end))
+    except Exception:
+        clip.unlink(missing_ok=True)
+        raise
+    queue_prep(c, clip)
+    return jsonify(name=clip.stem)
 
 
 @app.post("/api/clip/<name>/retranscribe")
@@ -794,6 +834,13 @@ def set_config():
                "speaker_colors", "caption_highlight", "caption_outline", "caption_outline_w", "caption_y",
                "title_font", "title_size", "title_color", "title_outline", "stack_bg", "items_rect", "items_fit", "hp_rect", "hp_height", "hp_layouts",
                "brand_enabled", "brand_text", "brand_size", "brand_pos", "hp_side", "shop_detect", "positions", "title_italic", "shop_items_dy", "shop_bands", "shop_bands_old", "spikes_rect", "spikes_shop_dy", "title_y_crop", "title_fade", "looks", "look", "saved", "recordings", "clip_len", "players", "game_tail", "library", "cam_dir", "cam_width", "cam_shape", "cam_offset"}
+    allowed.update(("cam_rect", "cam_fit"))
+    region = b.get("cam_rect", [])
+    if region != []:
+        if not (isinstance(region, list) and len(region) == 4 and
+                all(isinstance(n, (float, int)) and 0 <= n <= 1 for n in region) and
+                region[2] > 0 and region[3] > 0 and region[0]+region[2] <= 1.000001 and region[1]+region[3] <= 1.000001):
+            return jsonify(error="Draw the facecam inside the source frame."), 400
     shorts.save_cfg({k: v for k, v in b.items() if k in allowed})
     return jsonify(cfg())
 
@@ -869,8 +916,7 @@ def stop_old_instance(port):
 if __name__ == "__main__":
     port = int(os.environ.get("CLIPLOCK_PORT", 8770))
     stop_old_instance(port)
-    threading.Thread(target=worker, daemon=True).start()
-    threading.Thread(target=run_jobs, args=(quick_q,), daemon=True).start()
+    start_workers()
     url = f"http://127.0.0.1:{port}/"
     print(f"cliplock running at {url}  (close this window to stop)")
     if "--no-browser" not in sys.argv:

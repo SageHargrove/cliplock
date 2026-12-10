@@ -159,6 +159,9 @@
   .ph { position:absolute; top:0; bottom:0; width:2px; background:var(--acc); z-index:3; pointer-events:none; }
   .ph::before { content:""; position:absolute; top:-1px; left:-5px; border:6px solid transparent; border-top-color:var(--acc); }
   .ghost { position:absolute; top:20px; bottom:0; width:1px; background:rgba(255,255,255,.5); z-index:3; pointer-events:none; display:none; }
+  .momentRange, .momentEdge { position:absolute; top:22px; bottom:6px; pointer-events:none; z-index:2; }
+  .momentRange { background:rgba(89,205,255,.23); }
+  .momentEdge { border-left:2px solid #79d8ff; }
   .shopmarks { position:absolute; left:0; right:0; top:20px; height:5px; pointer-events:none; }
   .shopmarks i { position:absolute; height:5px; background:#c9732e; border-radius:2px; }
   .shopmarks b { position:absolute; top:-1px; font:600 9px system-ui; color:#e8a066; transform:translateY(-100%); }
@@ -303,7 +306,8 @@
 <dialog id="clipThisDlg" style="width:min(460px, 94vw)">
   <h2 style="margin:0 0 8px" id="ctTitle">Clip this</h2>
   <div class="row" id="ctLenRow"><label>Length</label><input type="number" id="ctLen" min="2" max="120" step="1" style="width:80px"><span class="dim">seconds before the playhead</span></div>
-  <div class="row"><label>Add to</label><select id="ctComp" style="flex:1"></select></div>
+  <div class="row"><label for="ctComp">Save as</label><select id="ctComp" style="flex:1"></select></div>
+  <div class="row" id="ctRange"><label for="ctStart">Start (s)</label><input id="ctStart" type="number" min="0" step="0.01" style="width:85px"><label for="ctEnd">End (s)</label><input id="ctEnd" type="number" min="0" step="0.01" style="width:85px"></div>
   <div class="row" id="ctNewRow"><label>Name</label><input id="ctNew" placeholder="e.g. arrow snipes" style="flex:1"></div>
   <div class="dim" id="ctHint" style="margin:4px 0 10px">You can trim it to the exact moment in Compilations. Shift+C adds to the last one used.</div>
   <div class="actions"><div class="spacer" style="flex:1"></div><button id="ctCancel">Cancel</button><button class="primary" id="ctAdd">Add</button></div>
@@ -357,7 +361,7 @@
     <div class="picklist" id="pickList"></div>
     <div class="pickprev"><video id="pickVid" controls playsinline></video><div class="dim" id="pickName"></div>
       <div class="row" id="pickComp" style="display:none;gap:8px">
-        <button id="pickClipThis" title="Add the seconds before the playhead to a compilation (C). The clip itself doesn't become a short.">✂ Clip this</button>
+        <button id="pickClipThis" title="Create a clip around the playhead (C)">✂ Clip this</button>
         <button id="pickWhole" title="Add this whole clip to a compilation">+ Compilation</button></div>
       <div class="dim" id="pickCompHint" style="display:none">Clips used this way stay here in Pick clips, so you can still make them a short later.</div></div>
   </div>
@@ -389,6 +393,9 @@
 
 
   <h4>Screen regions (advanced)</h4>
+  <div class="row"><label>Facecam box</label><button id="drawFace">Draw on current frame</button><button id="clearFace">Clear box</button><span id="faceState" class="dim"></span></div>
+  <canvas id="faceCanvas" aria-label="Drag around the facecam in the source frame" style="display:none;width:100%;touch-action:none;cursor:crosshair"></canvas>
+  <div class="row"><label for="faceFit">Facecam in Stack</label><select id="faceFit"><option value="overlay">Movable overlay</option><option value="below">Below gameplay · replaces items panel</option></select></div>
   <div class="row"><label>Items box</label>
     <span class="dim">x</span><input type="number" id="rx" step="0.005"><span class="dim">y</span><input type="number" id="ry" step="0.005">
     <span class="dim">w</span><input type="number" id="rw" step="0.005"><span class="dim">h</span><input type="number" id="rh" step="0.005"></div>
@@ -625,7 +632,7 @@ async function pickSource(){
   if(!pickViewing) return null;
   try { return (await post('/api/inbox/source', {path: pickViewing})).name; } catch(e){ toast(e.message); return null; }
 }
-$('#pickClipThis').onclick = async () => { const v = $('#pickVid'), t = v.currentTime; v.pause(); const n = await pickSource(); if(n) openClipThis({clip:n, t}); };
+$('#pickClipThis').onclick = async () => { const v = $('#pickVid'), t = v.currentTime; v.pause(); const n = await pickSource(); if(n) openClipThis({clip:n, t, duration:v.duration}); };
 $('#pickWhole').onclick = async () => { $('#pickVid').pause(); const n = await pickSource(); if(n) openClipThis({clips:[n]}); };
 $('#picker').addEventListener('keydown', e => { if(e.key.toLowerCase() === 'c' && !e.ctrlKey && !e.target.closest('input,textarea') && pickViewing){ e.preventDefault(); $('#pickClipThis').click(); } });
 $('#pickAdd').onclick = async () => {
@@ -697,6 +704,7 @@ function renderMain(){
         <div class="panel" id="items" style="display:none"><video id="itv" muted playsinline preload="auto"></video><div class="band" id="items2"><video id="itv2" muted playsinline preload="auto"></video></div><div class="band" id="items3"><video id="itv3" muted playsinline preload="auto"></video></div><div class="band" id="items4"><video id="itv4" muted playsinline preload="auto"></video></div></div>
         <div class="panel" id="spikes" style="display:none"><video id="spv" muted playsinline preload="auto"></video></div>
         <div class="panel" id="hp" style="display:none"><video id="hpv" muted playsinline preload="auto"></video></div>
+        <div id="camBand" style="display:none;position:absolute;inset:0 0 0;background:black;z-index:2;pointer-events:none"></div>
         <div class="panel" id="camp" style="display:none"><video id="camv" muted playsinline preload="auto"></video></div>
         <div class="ov ttl" id="ttl"></div>
         <div id="brand" class="brand"><img id="brandImg" alt=""><span id="brandTxt"></span></div>
@@ -719,17 +727,17 @@ function renderMain(){
         <div class="row"><label>Title</label><input class="grow" id="title" placeholder="top text, leave empty for none"></div>
         <div class="row"><label>Layout</label><select id="layout"><option value="crop">Full screen (crop)</option><option value="stack">Stack (title + gameplay + items)</option></select>
           <label style="width:auto;margin-left:8px"><input type="checkbox" id="norm"> Even out loudness</label>
-          <span id="camWrap" style="display:none;margin-left:8px" title="Your camera from the cam-only recording, matched to this clip by time">
+          <span id="camWrap" style="display:none;margin-left:8px">
             <label style="width:auto"><input type="checkbox" id="camOn"> Facecam</label>
-            <span class="dim">sync</span><input type="number" id="camOff" step="0.1" min="-30" max="30" style="width:66px" title="Nudge the cam if it's ahead or behind: + shows later cam footage"><span class="dim">s</span></span>
+            <span id="camSync"><span class="dim">sync</span><input type="number" id="camOff" step="0.1" min="-30" max="30" style="width:66px" title="Nudge the cam if it's ahead or behind: + shows later cam footage"><span class="dim">s</span></span></span>
           <label style="width:auto;margin-left:8px" id="spkWrap" title="Gun / spirit / health spikes beside the items (stack layout, keep icon shape). Set automatically by when the clip was recorded."><input type="checkbox" id="spkOn"> Spikes panel</label></div>
-        <div class="row" id="longRow" style="display:none"><span class="dim">Full game. Trim it with the timeline (Q / W cut left / right of the playhead, Ctrl+B splits) and render a clean copy for YouTube, or press ✂ Clip this (C) to send a moment to a compilation, which gets captions when it's built. The untouched game file is in 2 games; renders go to 3 ready to upload.</span></div>
+        <div class="row" id="longRow" style="display:none"><span class="dim">Press I to mark the start and O to mark the end while watching. Choose Create clip on the timeline.</span></div>
         <div class="row" id="compRow" style="display:none"><span class="dim" id="compInfo"></span><button id="compEdit">Edit moments</button></div>
         <div class="actions">
           <button class="primary" id="renderBtn">Save + render</button>
           <button id="saveBtn">Save</button>
           <button id="retx">Re-transcribe</button>
-          <button id="clipThisBtn" title="Add the last few seconds before the playhead to a compilation (C)">✂ Clip this</button>
+          <button id="clipThisBtn" title="Create a clip around the playhead (C)">✂ Clip this</button>
           <button id="revealBtn" title="Open the folder with the rendered video selected">📂 Show file</button>
           <button id="copyPath" title="Copy the rendered video's full path">Copy path</button>
           <button class="danger" id="del">Remove</button>
@@ -786,6 +794,12 @@ function renderMain(){
       </div>
     </div>
     <div class="card tlcard"><h3>Timeline <span class="dim">hover a button to see its shortcut</span></h3>
+      <div class="tbar" id="momentBar" style="display:none">
+        <button id="markStart">Mark start <kbd>I</kbd></button>
+        <button id="markEnd">Mark end <kbd>O</kbd></button>
+        <span id="momentTimes" class="dim" aria-live="polite"></span>
+        <button class="primary" id="makeMoment" disabled>Create clip</button>
+      </div>
       <div class="suggbar" id="suggBar" style="display:none"></div>
       <div class="tbar">
         <div class="grp"><button id="undoBtn" title="Undo (Ctrl+Z)">↶ Undo</button><button id="redoBtn" title="Redo (Ctrl+Shift+Z or Ctrl+Y)">↷ Redo</button></div>
@@ -813,6 +827,9 @@ function renderMain(){
     </div>
   </div>`;
   $('#hookGrp').style.display = cur.kind === 'long' ? 'none' : '';
+  $('#markStart').onclick = () => markMoment('start');
+  $('#markEnd').onclick = () => markMoment('end');
+  $('#makeMoment').onclick = createMarkedMoment;
   const hookLen = () => Math.max(0.5, Math.min(5, +$('#hookLen').value || 1.5));
   $('#hookBtn').onclick = () => setHook();
   $('#hookLen').onchange = () => { try { localStorage.setItem('hookLen', hookLen()); } catch(e){} if(cur.hook){ cur.hook = {...cur.hook, len:hookLen()}; markDirty(); renderTimeline(); } };
@@ -964,6 +981,7 @@ function setTab(){
   if(tab==='output' && cur.has_output){ $('#vid').pause(); out.src = `/media/output/${enc()}?v=${Date.now()}`; out.style.display = ''; }
   else { tab='source'; out.pause(); out.style.display = 'none'; }
   if($('#pctl')) $('#pctl').style.display = tab === 'source' ? '' : 'none';
+  $('#momentBar').style.display = cur.kind === 'long' && tab === 'source' ? 'flex' : 'none';
   updateOverlay();
 }
 
@@ -972,6 +990,9 @@ function applyLayout(){
   const ph = $('#phone'); if(!ph || !cur) return;
   const H = ph.clientHeight, W = ph.clientWidth, k = H / 1920, layout = $('#layout').value;
   const game = $('#game'), items = $('#items'), bgv = $('#bgv');
+  $('#camWrap').style.display = cur.cam ? '' : 'none';
+  $('#camSync').hidden = !!cur.cam?.embedded;
+  $('#camBand').style.display = 'none';
   if(layout === 'wide'){
     Object.assign(game.style, {left:'0', top:'0', width:'100%', height:'100%'});
     items.style.display = 'none'; $('#spikes').style.display = 'none'; bgv.style.display = 'none'; $('#hp').style.display = 'none'; $('#hp').dataset.on = '';
@@ -1034,7 +1055,9 @@ function applyLayout(){
     const g2 = cur.camgeo[layout], [sx, sy, sw, sh] = g2.src, cv = $('#camv'), zx = (g2.w*k) / sw, zy = (g2.h*k) / sh;
     Object.assign(cp.style, {display:'', left:(g2.x*k)+'px', top:(g2.y*k)+'px', width:(g2.w*k)+'px', height:(g2.h*k)+'px'});
     Object.assign(cv.style, {position:'absolute', width:(cur.cam.w*zx)+'px', height:(cur.cam.h*zy)+'px', left:(-sx*zx)+'px', top:(-sy*zy)+'px'});
-    if(!cv.src) cv.src = `/media/cam/${enc()}`;
+    const camUrl = cur.cam.embedded ? $('#vid').getAttribute('src') : `/media/cam/${enc()}`;
+    if(camUrl && cv.getAttribute('src') !== camUrl) cv.src = camUrl;
+    if(g2.panel_y != null) Object.assign($('#camBand').style, {display:'block',top:(g2.panel_y*k)+'px'});
   } else cp.style.display = 'none';
   const v = $('#vid'); slaves().forEach(x => { x.currentTime = v.currentTime; if(!v.paused) x.play().catch(()=>{}); });
   updateOverlay();
@@ -1080,6 +1103,34 @@ function updateOverlay(){
 // ---------- timeline ----------
 let tool = 'select', zoom = 1, snap = true, sel = new Set([0]), activeEdge = null;
 const edgeLabel = t => { const m = Math.floor(t / 60); return (m ? m + ':' + String((t % 60).toFixed(2)).padStart(5, '0') : t.toFixed(2) + 's'); };
+const momentMarks = new Map();
+function markMoment(edge){
+  if(cur?.kind !== 'long' || tab !== 'source') return;
+  const marks = momentMarks.get(cur.name) || {};
+  if(marks.pending) return;
+  const t = Math.min(cur.duration, $('#vid').currentTime);
+  if(edge === 'end' && marks.start != null && t - marks.start < .05)
+    return toast('Move the playhead past the start before marking the end.');
+  if(edge === 'start' && marks.end != null && marks.end - t < .05) delete marks.end;
+  marks[edge] = t;
+  momentMarks.set(cur.name, marks);
+  renderTimeline();
+}
+async function createMarkedMoment(){
+  const name = cur.name, marks = momentMarks.get(name);
+  if(!marks || marks.pending || marks.start == null || marks.end == null) return;
+  marks.pending = true;
+  renderTimeline();
+  try {
+    await post('/api/clip/' + encodeURIComponent(name) + '/moment', {s:marks.start, e:marks.end});
+    momentMarks.delete(name);
+    toast('Preparing your selection as a standalone clip in Clips.');
+  } catch(e){ toast(e.message); }
+  finally {
+    marks.pending = false;
+    if(cur?.name === name) renderTimeline();
+  }
+}
 // a clicked cut edge moves with the arrow keys: 0.1 s, or one frame (1/60 s) with Shift. Esc lets go of it.
 function nudgeEdge(d){
   const i = activeEdge, L = segs[i], R = segs[i + 1]; if(!L || !R) return false;
@@ -1162,6 +1213,19 @@ function renderTimeline(){
     html += `<div class="shopmarks">${cur.shop.map(([a, b]) => `<i style="left:${pct(a)};width:${pct(b-a)}" title="shop open: HP bar hidden, items read from higher up"></i>`).join('')}</div>`;
   html += `<div class="capmarks">${caps.filter(c => c.on !== false).map(c => `<i style="left:${pct(c.s)};width:${pct(Math.max(0.05, c.e-c.s))}"></i>`).join('')}</div>`;
   html += suggestHtml(pct);
+  if(cur.kind === 'long'){
+    const {start, end, pending} = momentMarks.get(cur.name) || {};
+    const ready = start != null && end != null;
+    if(ready) html += `<div class="momentRange" style="left:${pct(start)};width:${pct(end-start)}"></div>`;
+    for(const t of [start,end]){
+      if(t != null) html += `<div class="momentEdge" style="left:clamp(0px,${pct(t)},calc(100% - 2px))"></div>`;
+    }
+    $('#momentTimes').textContent = start == null && end == null ? '' :
+      `${start == null ? 'Start unset' : edgeLabel(start)} → ${end == null ? 'End unset' : edgeLabel(end)}${ready ? ' · ' + (end-start).toFixed(1) + 's' : ''}`;
+    $('#markStart').disabled = $('#markEnd').disabled = !!pending;
+    $('#makeMoment').disabled = !ready || !!pending;
+    $('#makeMoment').textContent = pending ? 'Creating clip…' : 'Create clip';
+  }
   html += `<div class="ghost" id="ghost"></div><div class="ph" id="ph" style="left:${pct($('#vid')?.currentTime || 0)}"></div>`;
   tl.innerHTML = html;
   bindSuggest();
@@ -1675,17 +1739,31 @@ let ctMode = null;
 async function openClipThis(mode){
   if(!mode && !cur) return toast('Open a clip or game first');
   ctMode = mode || {clip: cur.name, t: $('#vid').currentTime};
+  if($('#vid')) $('#vid').pause();
   await loadComps();
   const many = ctMode.clips;
   $('#ctTitle').textContent = many ? `Add ${ctMode.clips.length} clip${ctMode.clips.length > 1 ? 's' : ''} to a compilation` : 'Clip this';
-  $('#ctLenRow').style.display = many ? 'none' : '';
-  $('#ctHint').textContent = many ? 'Each clip goes in as one moment (its kept part). Trim them in Compilations.' : 'You can trim it to the exact moment in Compilations. Shift+C adds to the last one used.';
   $('#ctLen').value = cfg.clip_len || 10;
   $('#ctComp').innerHTML = comps.map(c => `<option value="${c.id}">${esc(c.name)} (${c.moments.length})</option>`).join('') + '<option value="__new">+ New compilation…</option>';
   $('#ctComp').value = comps.some(c => c.id === lastComp) ? lastComp : (comps[0]?.id || '__new');
-  const nr = () => $('#ctNewRow').style.display = $('#ctComp').value === '__new' ? '' : 'none';
-  $('#ctComp').onchange = nr; nr(); $('#ctNew').value = '';
-  if($('#vid')) $('#vid').pause();
+  if(!many){
+    $('#ctComp').add(new Option('Standalone clip', '__clip'), 0);
+    $('#ctComp').value = '__clip';
+    const length = cfg.clip_len || 10;
+    const duration = ctMode.duration ?? cur?.duration ?? ctMode.t;
+    const end = ctMode.t || Math.min(duration, length);
+    $('#ctStart').value = Math.max(0, end - length).toFixed(2);
+    $('#ctEnd').value = end.toFixed(2);
+  }
+  const updateMode = () => {
+    const single = $('#ctComp').value === '__clip';
+    $('#ctRange').style.display = single ? '' : 'none';
+    $('#ctLenRow').style.display = single || many ? 'none' : '';
+    $('#ctNewRow').style.display = $('#ctComp').value === '__new' ? '' : 'none';
+    $('#ctHint').textContent = single ? 'This section appears in Clips with its own captions, timeline and Render button.' : many ? 'Each clip goes in as one moment.' : 'The moment ends at the playhead.';
+    $('#ctAdd').textContent = single ? 'Create clip' : 'Add to compilation';
+  };
+  $('#ctComp').onchange = updateMode; updateMode(); $('#ctNew').value = '';
   $('#clipThisDlg').showModal();
 }
 async function addToComp(cid, moments){
@@ -1703,14 +1781,25 @@ function setupClipThis(){
   $('#ctNew').onkeydown = e => { e.stopPropagation(); if(e.key === 'Enter') $('#ctAdd').click(); };
   $('#ctLen').onkeydown = e => e.stopPropagation();
   $('#ctAdd').onclick = async () => {
+    $('#ctAdd').disabled = true;
     try {
       let cid = $('#ctComp').value;
+      if(cid === '__clip'){
+        const s = $('#ctStart').valueAsNumber, e = $('#ctEnd').valueAsNumber;
+        if(!Number.isFinite(s) || !Number.isFinite(e) || s < 0 || e <= s) throw Error('Choose an end time after the start.');
+        $('#ctAdd').textContent = 'Creating clip…';
+        const result = await post('/api/clip/' + encodeURIComponent(ctMode.clip) + '/moment', {s, e});
+        $('#clipThisDlg').close();
+        if($('#picker').open) closePicker();
+        toast('Preparing ' + result.name + ' in Clips.');
+        await refresh(); return;
+      }
       if(cid === '__new') cid = (await post('/api/comps', {name: $('#ctNew').value})).id;
       const len = +$('#ctLen').value;
       if(!ctMode.clips && len && len !== cfg.clip_len){ cfg = await post('/api/config', {clip_len: len}); }
       const moments = ctMode.clips ? ctMode.clips.map(c => ({clip: c})) : [momentFromPlayhead(len)];
       $('#clipThisDlg').close(); await addToComp(cid, moments);
-    } catch(e){ toast(e.message); }
+    } catch(e){ toast(e.message); } finally { $('#ctAdd').disabled = false; $('#ctComp').onchange(); }
   };
 }
 
@@ -1874,7 +1963,7 @@ function applyShop(t){
 // the cam plays its own recording: keep it at the same moment as the clip (with the sync nudge)
 function syncCam(t, v){
   const cp = $('#camp'); if(!cp || cp.style.display === 'none' || !cur.cam) return;
-  const cv = $('#camv'), want = t + cur.cam.off + ((+$('#camOff').value || 0) - (cur.cam_offset || 0));
+  const cv = $('#camv'), want = cur.cam.embedded ? t : t + cur.cam.off + ((+$('#camOff').value || 0) - (cur.cam_offset || 0));
   if(cv.readyState && Math.abs(cv.currentTime - want) > 0.25) cv.currentTime = Math.max(0, want);
   if(v.paused !== cv.paused){ v.paused ? cv.pause() : cv.play().catch(() => {}); }
 }
@@ -1927,6 +2016,9 @@ document.addEventListener('keydown', e => {
   if(e.code === 'Space'){ e.preventDefault(); togglePlay(); }
   else if(k === 'a'){ setTool('select'); }
   else if(k === 'b'){ setTool('split'); }
+  else if((k === 'i' || k === 'o') && cur.kind === 'long' && tab === 'source' && !e.altKey){
+    e.preventDefault(); if(!e.repeat) markMoment(k === 'i' ? 'start' : 'end');
+  }
   else if(k === 'q'){ trimAt('in'); }
   else if(k === 'w'){ trimAt('out'); }
   else if(k === 'm'){ mergeSel(); }
@@ -2163,8 +2255,50 @@ function setupStyle(){
 }
 
 // ---------- app settings ----------
+let faceRect = [], faceFrame = null, faceAnchor = null;
+function paintFace(){
+  $('#faceState').textContent = faceRect.length ? 'Using facecam from the recording' : 'No embedded facecam selected';
+  if(!faceFrame) return;
+  const canvas = $('#faceCanvas'), ctx = canvas.getContext('2d');
+  ctx.drawImage(faceFrame,0,0);
+  if(faceRect.length){
+    const [x,y,w,h] = faceRect;
+    ctx.strokeStyle = '#47ddff'; ctx.lineWidth = 3;
+    ctx.strokeRect(x*canvas.width,y*canvas.height,w*canvas.width,h*canvas.height);
+  }
+}
+$('#drawFace').onclick = () => {
+  const v = $('#vid');
+  if(!cur || !v?.videoWidth) return toast('Open a clip with a visible facecam first.');
+  v.pause();
+  const canvas = $('#faceCanvas');
+  faceFrame = document.createElement('canvas');
+  canvas.width = faceFrame.width = Math.min(v.videoWidth, 960);
+  canvas.height = faceFrame.height = Math.round(canvas.width*v.videoHeight/v.videoWidth);
+  faceFrame.getContext('2d').drawImage(v,0,0,canvas.width,canvas.height);
+  canvas.style.display = 'block'; paintFace();
+};
+$('#clearFace').onclick = () => { faceRect = []; paintFace(); };
+function facePoint(e){
+  const r = e.currentTarget.getBoundingClientRect();
+  return [(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height].map(v=>Math.max(0,Math.min(1,v)));
+}
+$('#faceCanvas').onpointerdown = e => {
+  if(e.button !== 0) return;
+  faceAnchor = facePoint(e); e.currentTarget.setPointerCapture(e.pointerId);
+};
+$('#faceCanvas').onpointermove = e => {
+  if(!faceAnchor) return;
+  const [x,y] = facePoint(e), [a,b] = faceAnchor;
+  if(Math.abs(x-a)*e.currentTarget.width < 2 || Math.abs(y-b)*e.currentTarget.height < 2) return;
+  faceRect = [Math.min(x,a),Math.min(y,b),Math.abs(x-a),Math.abs(y-b)]; paintFace();
+};
+$('#faceCanvas').onpointerup = e => { $('#faceCanvas').onpointermove(e); faceAnchor = null; };
+$('#faceCanvas').onpointercancel = () => { faceAnchor = null; };
 function openSettings(){
   const c = cfg;
+  faceRect = (c.cam_rect || []).slice(); faceFrame = faceAnchor = null;
+  $('#faceCanvas').style.display = 'none'; $('#faceFit').value = c.cam_fit || 'overlay'; paintFace();
   $('#sInbox').value = c.inbox || ''; $('#sLib').value = c.library || ''; $('#sRec').value = c.recordings || ''; $('#sTail').value = c.game_tail ?? 60; $('#sCamDir').value = c.cam_dir || ''; $('#sCamW').value = c.cam_width || 420; $('#sCamShape').value = c.cam_shape || '16:9'; $('#sCamOff').value = c.cam_offset || 0; $('#sLayout').value = c.layout; $('#sModel').value = c.whisper_model; $('#sWords').value = c.max_words;
   const r = c.items_rect || [0.005, 0.86, 0.27, 0.135]; ['rx','ry','rw','rh'].forEach((id, i) => $('#'+id).value = r[i]);
   const hr = c.hp_rect || [0.2083, 0.6157, 0.1042, 0.2639]; ['hx','hy','hw','hh'].forEach((id, i) => $('#'+id).value = hr[i]);
@@ -2184,6 +2318,7 @@ $('#previewBox').onclick = () => {
 };
 $('#sSave').onclick = async () => {
   const body = { inbox:$('#sInbox').value.trim().replace(/^"|"$/g, ''), library:$('#sLib').value.trim().replace(/^"|"$/g, ''), recordings:$('#sRec').value.trim().replace(/^"|"$/g, ''), game_tail:Math.max(0, +$('#sTail').value || 0), cam_dir:$('#sCamDir').value.trim().replace(/^"|"$/g, ''), cam_width:Math.max(160, Math.min(1080, +$('#sCamW').value || 420)), cam_shape:$('#sCamShape').value, cam_offset:+$('#sCamOff').value || 0, layout:$('#sLayout').value, whisper_model:$('#sModel').value,
+    cam_rect:faceRect, cam_fit:$('#faceFit').value,
     max_words:+$('#sWords').value, items_rect:rect(), hp_rect:hpRect(), hp_height:+$('#hsz').value, shop_items_dy:+$('#shopDy').value, shop_bands:(cfg.shop_bands || [[0, 0.8704, -0.0454]]).map((b, i) => i === 0 ? [b[0], b[1], +$('#shopB0').value] : b), spikes_shop_dy:+$('#shopB1').value,
     spikes_rect:(r => r[2] > 0 && r[3] > 0 ? r : [])(['px','py','pw','ph2'].map(id => +$('#'+id).value)) };
   try { cfg = await post('/api/config', body); toast('Settings saved'); $('#settings').close(); await refreshGeometry(); refresh(); }
