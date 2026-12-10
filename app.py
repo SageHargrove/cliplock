@@ -1,5 +1,7 @@
 """cliplock: local app for turning clips into captioned shorts.  Run: python app.py  (or double-click cliplock.bat)"""
 import json
+import math
+import uuid
 import re
 import os
 import queue
@@ -82,6 +84,11 @@ def worker():
     except Exception:
         pass
     run_jobs(job_q)
+
+
+def start_workers():
+    threading.Thread(target=worker, daemon=True).start()
+    threading.Thread(target=run_jobs, args=(quick_q,), daemon=True).start()
 
 
 def wd(name):
@@ -521,6 +528,39 @@ def render_clip(name):
     return jsonify({"ok": True})
 
 
+@app.post("/api/clip/<name>/moment")
+def create_moment(name):
+    c = cfg()
+    meta = shorts.load_meta(wd(name))
+    src = meta["source"]
+    duration = shorts.probe(c, src)[2]
+    body = request.get_json() or {}
+    try:
+        start, end = float(body["s"]), float(body["e"])
+    except (KeyError, TypeError, ValueError):
+        return jsonify(error="Enter a start and end time in seconds."), 400
+    if not (math.isfinite(start) and math.isfinite(end) and 0 <= start < end <= duration + 0.01):
+        return jsonify(error="Choose a section inside the video with the end after the start."), 400
+    end = min(end, duration)
+    if end - start < 0.05:
+        return jsonify(error="Choose at least 0.05 seconds of video."), 400
+    folder = Path(c["work_dir"]) / "_moments"
+    folder.mkdir(exist_ok=True)
+    clip = folder / f"moment_{name[:28]}_{int(start)}s_{uuid.uuid4().hex[:8]}.mp4"
+    try:
+        subprocess.run([c["ffmpeg"], "-nostdin", "-v", "error", "-ss", str(start), "-i", src,
+                        "-t", str(end - start), "-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264",
+                        "-preset", "veryfast", "-crf", "17", "-c:a", "aac", "-b:a", "192k",
+                        str(clip)], check=True, **shorts.NOWIN)
+        recorded_end = shorts.recorded_at(src) - duration + end
+        os.utime(clip, (time.time(), recorded_end))
+    except Exception:
+        clip.unlink(missing_ok=True)
+        raise
+    queue_prep(c, clip)
+    return jsonify(name=clip.stem)
+
+
 @app.post("/api/clip/<name>/retranscribe")
 def retranscribe(name):
     p = wd(name)
@@ -869,8 +909,7 @@ def stop_old_instance(port):
 if __name__ == "__main__":
     port = int(os.environ.get("CLIPLOCK_PORT", 8770))
     stop_old_instance(port)
-    threading.Thread(target=worker, daemon=True).start()
-    threading.Thread(target=run_jobs, args=(quick_q,), daemon=True).start()
+    start_workers()
     url = f"http://127.0.0.1:{port}/"
     print(f"cliplock running at {url}  (close this window to stop)")
     if "--no-browser" not in sys.argv:
