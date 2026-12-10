@@ -393,6 +393,9 @@
 
 
   <h4>Screen regions (advanced)</h4>
+  <div class="row"><label>Facecam box</label><button id="drawFace">Draw on current frame</button><button id="clearFace">Clear box</button><span id="faceState" class="dim"></span></div>
+  <canvas id="faceCanvas" aria-label="Drag around the facecam in the source frame" style="display:none;width:100%;touch-action:none;cursor:crosshair"></canvas>
+  <div class="row"><label for="faceFit">Facecam in Stack</label><select id="faceFit"><option value="overlay">Movable overlay</option><option value="below">Below gameplay · replaces items panel</option></select></div>
   <div class="row"><label>Items box</label>
     <span class="dim">x</span><input type="number" id="rx" step="0.005"><span class="dim">y</span><input type="number" id="ry" step="0.005">
     <span class="dim">w</span><input type="number" id="rw" step="0.005"><span class="dim">h</span><input type="number" id="rh" step="0.005"></div>
@@ -701,6 +704,7 @@ function renderMain(){
         <div class="panel" id="items" style="display:none"><video id="itv" muted playsinline preload="auto"></video><div class="band" id="items2"><video id="itv2" muted playsinline preload="auto"></video></div><div class="band" id="items3"><video id="itv3" muted playsinline preload="auto"></video></div><div class="band" id="items4"><video id="itv4" muted playsinline preload="auto"></video></div></div>
         <div class="panel" id="spikes" style="display:none"><video id="spv" muted playsinline preload="auto"></video></div>
         <div class="panel" id="hp" style="display:none"><video id="hpv" muted playsinline preload="auto"></video></div>
+        <div id="camBand" style="display:none;position:absolute;inset:0 0 0;background:black;z-index:2;pointer-events:none"></div>
         <div class="panel" id="camp" style="display:none"><video id="camv" muted playsinline preload="auto"></video></div>
         <div class="ov ttl" id="ttl"></div>
         <div id="brand" class="brand"><img id="brandImg" alt=""><span id="brandTxt"></span></div>
@@ -723,9 +727,9 @@ function renderMain(){
         <div class="row"><label>Title</label><input class="grow" id="title" placeholder="top text, leave empty for none"></div>
         <div class="row"><label>Layout</label><select id="layout"><option value="crop">Full screen (crop)</option><option value="stack">Stack (title + gameplay + items)</option></select>
           <label style="width:auto;margin-left:8px"><input type="checkbox" id="norm"> Even out loudness</label>
-          <span id="camWrap" style="display:none;margin-left:8px" title="Your camera from the cam-only recording, matched to this clip by time">
+          <span id="camWrap" style="display:none;margin-left:8px">
             <label style="width:auto"><input type="checkbox" id="camOn"> Facecam</label>
-            <span class="dim">sync</span><input type="number" id="camOff" step="0.1" min="-30" max="30" style="width:66px" title="Nudge the cam if it's ahead or behind: + shows later cam footage"><span class="dim">s</span></span>
+            <span id="camSync"><span class="dim">sync</span><input type="number" id="camOff" step="0.1" min="-30" max="30" style="width:66px" title="Nudge the cam if it's ahead or behind: + shows later cam footage"><span class="dim">s</span></span></span>
           <label style="width:auto;margin-left:8px" id="spkWrap" title="Gun / spirit / health spikes beside the items (stack layout, keep icon shape). Set automatically by when the clip was recorded."><input type="checkbox" id="spkOn"> Spikes panel</label></div>
         <div class="row" id="longRow" style="display:none"><span class="dim">Press I to mark the start and O to mark the end while watching. Choose Create clip on the timeline.</span></div>
         <div class="row" id="compRow" style="display:none"><span class="dim" id="compInfo"></span><button id="compEdit">Edit moments</button></div>
@@ -986,6 +990,9 @@ function applyLayout(){
   const ph = $('#phone'); if(!ph || !cur) return;
   const H = ph.clientHeight, W = ph.clientWidth, k = H / 1920, layout = $('#layout').value;
   const game = $('#game'), items = $('#items'), bgv = $('#bgv');
+  $('#camWrap').style.display = cur.cam ? '' : 'none';
+  $('#camSync').hidden = !!cur.cam?.embedded;
+  $('#camBand').style.display = 'none';
   if(layout === 'wide'){
     Object.assign(game.style, {left:'0', top:'0', width:'100%', height:'100%'});
     items.style.display = 'none'; $('#spikes').style.display = 'none'; bgv.style.display = 'none'; $('#hp').style.display = 'none'; $('#hp').dataset.on = '';
@@ -1048,7 +1055,9 @@ function applyLayout(){
     const g2 = cur.camgeo[layout], [sx, sy, sw, sh] = g2.src, cv = $('#camv'), zx = (g2.w*k) / sw, zy = (g2.h*k) / sh;
     Object.assign(cp.style, {display:'', left:(g2.x*k)+'px', top:(g2.y*k)+'px', width:(g2.w*k)+'px', height:(g2.h*k)+'px'});
     Object.assign(cv.style, {position:'absolute', width:(cur.cam.w*zx)+'px', height:(cur.cam.h*zy)+'px', left:(-sx*zx)+'px', top:(-sy*zy)+'px'});
-    if(!cv.src) cv.src = `/media/cam/${enc()}`;
+    const camUrl = cur.cam.embedded ? $('#vid').getAttribute('src') : `/media/cam/${enc()}`;
+    if(camUrl && cv.getAttribute('src') !== camUrl) cv.src = camUrl;
+    if(g2.panel_y != null) Object.assign($('#camBand').style, {display:'block',top:(g2.panel_y*k)+'px'});
   } else cp.style.display = 'none';
   const v = $('#vid'); slaves().forEach(x => { x.currentTime = v.currentTime; if(!v.paused) x.play().catch(()=>{}); });
   updateOverlay();
@@ -1954,7 +1963,7 @@ function applyShop(t){
 // the cam plays its own recording: keep it at the same moment as the clip (with the sync nudge)
 function syncCam(t, v){
   const cp = $('#camp'); if(!cp || cp.style.display === 'none' || !cur.cam) return;
-  const cv = $('#camv'), want = t + cur.cam.off + ((+$('#camOff').value || 0) - (cur.cam_offset || 0));
+  const cv = $('#camv'), want = cur.cam.embedded ? t : t + cur.cam.off + ((+$('#camOff').value || 0) - (cur.cam_offset || 0));
   if(cv.readyState && Math.abs(cv.currentTime - want) > 0.25) cv.currentTime = Math.max(0, want);
   if(v.paused !== cv.paused){ v.paused ? cv.pause() : cv.play().catch(() => {}); }
 }
@@ -2246,8 +2255,50 @@ function setupStyle(){
 }
 
 // ---------- app settings ----------
+let faceRect = [], faceFrame = null, faceAnchor = null;
+function paintFace(){
+  $('#faceState').textContent = faceRect.length ? 'Using facecam from the recording' : 'No embedded facecam selected';
+  if(!faceFrame) return;
+  const canvas = $('#faceCanvas'), ctx = canvas.getContext('2d');
+  ctx.drawImage(faceFrame,0,0);
+  if(faceRect.length){
+    const [x,y,w,h] = faceRect;
+    ctx.strokeStyle = '#47ddff'; ctx.lineWidth = 3;
+    ctx.strokeRect(x*canvas.width,y*canvas.height,w*canvas.width,h*canvas.height);
+  }
+}
+$('#drawFace').onclick = () => {
+  const v = $('#vid');
+  if(!cur || !v?.videoWidth) return toast('Open a clip with a visible facecam first.');
+  v.pause();
+  const canvas = $('#faceCanvas');
+  faceFrame = document.createElement('canvas');
+  canvas.width = faceFrame.width = Math.min(v.videoWidth, 960);
+  canvas.height = faceFrame.height = Math.round(canvas.width*v.videoHeight/v.videoWidth);
+  faceFrame.getContext('2d').drawImage(v,0,0,canvas.width,canvas.height);
+  canvas.style.display = 'block'; paintFace();
+};
+$('#clearFace').onclick = () => { faceRect = []; paintFace(); };
+function facePoint(e){
+  const r = e.currentTarget.getBoundingClientRect();
+  return [(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height].map(v=>Math.max(0,Math.min(1,v)));
+}
+$('#faceCanvas').onpointerdown = e => {
+  if(e.button !== 0) return;
+  faceAnchor = facePoint(e); e.currentTarget.setPointerCapture(e.pointerId);
+};
+$('#faceCanvas').onpointermove = e => {
+  if(!faceAnchor) return;
+  const [x,y] = facePoint(e), [a,b] = faceAnchor;
+  if(Math.abs(x-a)*e.currentTarget.width < 2 || Math.abs(y-b)*e.currentTarget.height < 2) return;
+  faceRect = [Math.min(x,a),Math.min(y,b),Math.abs(x-a),Math.abs(y-b)]; paintFace();
+};
+$('#faceCanvas').onpointerup = e => { $('#faceCanvas').onpointermove(e); faceAnchor = null; };
+$('#faceCanvas').onpointercancel = () => { faceAnchor = null; };
 function openSettings(){
   const c = cfg;
+  faceRect = (c.cam_rect || []).slice(); faceFrame = faceAnchor = null;
+  $('#faceCanvas').style.display = 'none'; $('#faceFit').value = c.cam_fit || 'overlay'; paintFace();
   $('#sInbox').value = c.inbox || ''; $('#sLib').value = c.library || ''; $('#sRec').value = c.recordings || ''; $('#sTail').value = c.game_tail ?? 60; $('#sCamDir').value = c.cam_dir || ''; $('#sCamW').value = c.cam_width || 420; $('#sCamShape').value = c.cam_shape || '16:9'; $('#sCamOff').value = c.cam_offset || 0; $('#sLayout').value = c.layout; $('#sModel').value = c.whisper_model; $('#sWords').value = c.max_words;
   const r = c.items_rect || [0.005, 0.86, 0.27, 0.135]; ['rx','ry','rw','rh'].forEach((id, i) => $('#'+id).value = r[i]);
   const hr = c.hp_rect || [0.2083, 0.6157, 0.1042, 0.2639]; ['hx','hy','hw','hh'].forEach((id, i) => $('#'+id).value = hr[i]);
@@ -2267,6 +2318,7 @@ $('#previewBox').onclick = () => {
 };
 $('#sSave').onclick = async () => {
   const body = { inbox:$('#sInbox').value.trim().replace(/^"|"$/g, ''), library:$('#sLib').value.trim().replace(/^"|"$/g, ''), recordings:$('#sRec').value.trim().replace(/^"|"$/g, ''), game_tail:Math.max(0, +$('#sTail').value || 0), cam_dir:$('#sCamDir').value.trim().replace(/^"|"$/g, ''), cam_width:Math.max(160, Math.min(1080, +$('#sCamW').value || 420)), cam_shape:$('#sCamShape').value, cam_offset:+$('#sCamOff').value || 0, layout:$('#sLayout').value, whisper_model:$('#sModel').value,
+    cam_rect:faceRect, cam_fit:$('#faceFit').value,
     max_words:+$('#sWords').value, items_rect:rect(), hp_rect:hpRect(), hp_height:+$('#hsz').value, shop_items_dy:+$('#shopDy').value, shop_bands:(cfg.shop_bands || [[0, 0.8704, -0.0454]]).map((b, i) => i === 0 ? [b[0], b[1], +$('#shopB0').value] : b), spikes_shop_dy:+$('#shopB1').value,
     spikes_rect:(r => r[2] > 0 && r[3] > 0 ? r : [])(['px','py','pw','ph2'].map(id => +$('#'+id).value)) };
   try { cfg = await post('/api/config', body); toast('Settings saved'); $('#settings').close(); await refreshGeometry(); refresh(); }
